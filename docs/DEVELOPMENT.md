@@ -21,12 +21,13 @@ Zig cross-compiles without a toolchain per target:
 
 ```bash
 zig build release -Dtarget=x86_64-linux     # > bin/x64/linux/what-changed
+zig build release -Dtarget=aarch64-linux    # > bin/arm64/linux/what-changed
 zig build release -Dtarget=x86_64-windows   # > bin/x64/win/what-changed.exe
 zig build release -Dtarget=x86_64-macos     # > bin/x64/mac/what-changed
 zig build release -Dtarget=aarch64-macos    # > bin/arm64/mac/what-changed
 ```
 
-Those four are what a release publishes, and they are the same four the release workflow builds from a single Linux runner.
+Those are what a release publishes, and the release workflow builds every one of them from a single Linux runner.
 
 ## Tests
 

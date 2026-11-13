@@ -6,8 +6,8 @@
 # pre-release build. Publishing is never a side effect of merging: a real release needs a tag.
 #
 # One job builds every platform. Zig cross-compiles without a toolchain per target, so there is no
-# reason to rent four runners to produce four binaries. The runners that remain are there to *test*
-# on a platform, which cross-compilation cannot do for you.
+# reason to rent a runner per binary. The runners that remain are there to *test* on a platform,
+# which cross-compilation cannot do for you.
 #
 name: Release
 
@@ -76,8 +76,8 @@ jobs:
             IS_RELEASE="false"
           fi
 
-          # Resolved once, here, rather than in each build job. Four jobs each running `date` would
-          # stamp four different build times into what is meant to be one build.
+          # Resolved once, here, rather than in each build job. Each build job running `date` would
+          # stamp a different build time into what is meant to be one build.
           if [ "$IS_RELEASE" = "true" ]; then
             VERSION="${TAG#v}"
           else
@@ -163,6 +163,9 @@ jobs:
           - zig-target: aarch64-macos
             artifact: what-changed-macos-arm64
             binary: bin/arm64/mac/what-changed
+          - zig-target: aarch64-linux
+            artifact: what-changed-linux-arm64
+            binary: bin/arm64/linux/what-changed
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -219,7 +222,7 @@ jobs:
           cat src/lib/version.zig
 
       # The stamped file has to compile and its tests still pass. A version.zig written with a stray
-      # quote would otherwise fail four builds with an error about the wrong thing entirely.
+      # quote would otherwise fail every build with an error about the wrong thing entirely.
       - name: Check the stamped version file
         run: zig build test --summary all
 
@@ -248,6 +251,10 @@ jobs:
           - os: ubuntu-latest
             artifact: what-changed-linux-x64
             binary-dir: bin/x64/linux
+            binary-name: what-changed
+          - os: ubuntu-24.04-arm
+            artifact: what-changed-linux-arm64
+            binary-dir: bin/arm64/linux
             binary-name: what-changed
           - os: macos-latest
             artifact: what-changed-macos-arm64
@@ -310,6 +317,7 @@ jobs:
       - name: Create compressed archives
         run: |
           cd ./artifacts/what-changed-linux-x64      && chmod +x what-changed && tar -czf ../what-changed-linux-x64.tar.gz what-changed && cd ../..
+          cd ./artifacts/what-changed-linux-arm64    && chmod +x what-changed && tar -czf ../what-changed-linux-arm64.tar.gz what-changed && cd ../..
           cd ./artifacts/what-changed-macos-x64      && chmod +x what-changed && tar -czf ../what-changed-macos-x64.tar.gz what-changed && cd ../..
           cd ./artifacts/what-changed-macos-arm64    && chmod +x what-changed && tar -czf ../what-changed-macos-arm64.tar.gz what-changed && cd ../..
           cd ./artifacts/what-changed-windows-x64    && zip ../what-changed-windows-x64.zip what-changed.exe && cd ../..
@@ -331,6 +339,7 @@ jobs:
           prerelease: ${{ needs.prepare-tag.outputs.is-release != 'true' }}
           files: |
             ./artifacts/what-changed-linux-x64.tar.gz
+            ./artifacts/what-changed-linux-arm64.tar.gz
             ./artifacts/what-changed-windows-x64.zip
             ./artifacts/what-changed-macos-x64.tar.gz
             ./artifacts/what-changed-macos-arm64.tar.gz
@@ -340,7 +349,8 @@ jobs:
             ${{ needs.prepare-tag.outputs.is-release != 'true' && '⚠️ **This is a pre-release build and may be unstable**' || '' }}
 
             ## Download
-            - **Linux**: `what-changed-linux-x64.tar.gz`
+            - **Linux (x64)**: `what-changed-linux-x64.tar.gz`
+            - **Linux (ARM)**: `what-changed-linux-arm64.tar.gz`
             - **Windows**: `what-changed-windows-x64.zip`
             - **macOS (Intel)**: `what-changed-macos-x64.tar.gz`
             - **macOS (Apple Silicon)**: `what-changed-macos-arm64.tar.gz`
