@@ -41,6 +41,8 @@ if [ "$1" = "--binary" ]; then
         else
             BINARY_PATH="$PROJECT_DIR/bin/x64/mac/what-changed"
         fi
+    elif [ "$(uname -m)" = "aarch64" ]; then
+        BINARY_PATH="$PROJECT_DIR/bin/arm64/linux/what-changed"
     else
         BINARY_PATH="$PROJECT_DIR/bin/x64/linux/what-changed"
     fi
