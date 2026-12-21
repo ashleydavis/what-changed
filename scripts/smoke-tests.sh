@@ -31,9 +31,14 @@ if [ "$1" = "--binary" ]; then
     # Which build to drive, from the platform this is running on. The layout is the one
     # `zig build release` produces.
     #
+    # SMOKE_BINARY, a path relative to the repository root, names the build outright. CI sets it,
+    # because on Windows this script cannot tell an ARM machine from an x64 one.
+    #
     # Windows is picked out by the OS variable it sets, rather than by uname, which reports the
     # name of whichever shell is emulating a POSIX system rather than the system underneath.
-    if [ "${OS:-}" = "Windows_NT" ]; then
+    if [ -n "${SMOKE_BINARY:-}" ]; then
+        BINARY_PATH="$PROJECT_DIR/$SMOKE_BINARY"
+    elif [ "${OS:-}" = "Windows_NT" ]; then
         BINARY_PATH="$PROJECT_DIR/bin/x64/win/what-changed.exe"
     elif [ "$(uname -s)" = "Darwin" ]; then
         if [ "$(uname -m)" = "arm64" ]; then

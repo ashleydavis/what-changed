@@ -9,7 +9,7 @@
 
   ```toml
   [tools]
-  "github:ashleydavis/what-changed" = "0.0.6"   # pin an exact release, never "latest"
+  "github:ashleydavis/what-changed" = "0.0.8"   # pin an exact release, never "latest"
   ```
 
   Or download a platform archive from https://github.com/ashleydavis/what-changed/releases, extract, `chmod +x what-changed`, put it on the PATH.

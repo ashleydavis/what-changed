@@ -137,6 +137,9 @@ jobs:
           - zig-target: x86_64-windows
             artifact: what-changed-windows-x64
             binary: bin/x64/win/what-changed.exe
+          - zig-target: aarch64-windows
+            artifact: what-changed-windows-arm64
+            binary: bin/arm64/win/what-changed.exe
           - zig-target: x86_64-macos
             artifact: what-changed-macos-x64
             binary: bin/x64/mac/what-changed
@@ -248,6 +251,10 @@ jobs:
             artifact: what-changed-windows-x64
             binary-dir: bin/x64/win
             binary-name: what-changed.exe
+          - os: windows-11-arm
+            artifact: what-changed-windows-arm64
+            binary-dir: bin/arm64/win
+            binary-name: what-changed.exe
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -272,7 +279,11 @@ jobs:
       - name: Check the executable runs
         run: ./${{ matrix.binary-dir }}/${{ matrix.binary-name }} --help
 
+      # The job names the binary it downloaded rather than leaving the script to work it out from
+      # the machine. On Windows the script cannot tell an ARM runner from an x64 one.
       - name: Run smoke tests against the executable
+        env:
+          SMOKE_BINARY: ${{ matrix.binary-dir }}/${{ matrix.binary-name }}
         run: ./scripts/smoke-tests.sh --binary
 
   create-release:
@@ -301,6 +312,7 @@ jobs:
           cd ./artifacts/what-changed-macos-x64      && chmod +x what-changed && tar -czf ../what-changed-macos-x64.tar.gz what-changed && cd ../..
           cd ./artifacts/what-changed-macos-arm64    && chmod +x what-changed && tar -czf ../what-changed-macos-arm64.tar.gz what-changed && cd ../..
           cd ./artifacts/what-changed-windows-x64    && zip ../what-changed-windows-x64.zip what-changed.exe && cd ../..
+          cd ./artifacts/what-changed-windows-arm64  && zip ../what-changed-windows-arm64.zip what-changed.exe && cd ../..
           ls -la ./artifacts
 
       - name: Delete the previous pre-release
@@ -321,6 +333,7 @@ jobs:
             ./artifacts/what-changed-linux-x64.tar.gz
             ./artifacts/what-changed-linux-arm64.tar.gz
             ./artifacts/what-changed-windows-x64.zip
+            ./artifacts/what-changed-windows-arm64.zip
             ./artifacts/what-changed-macos-x64.tar.gz
             ./artifacts/what-changed-macos-arm64.tar.gz
           body: |
@@ -331,7 +344,8 @@ jobs:
             ## Download
             - **Linux (x64)**: `what-changed-linux-x64.tar.gz`
             - **Linux (ARM)**: `what-changed-linux-arm64.tar.gz`
-            - **Windows**: `what-changed-windows-x64.zip`
+            - **Windows (x64)**: `what-changed-windows-x64.zip`
+            - **Windows (ARM)**: `what-changed-windows-arm64.zip`
             - **macOS (Intel)**: `what-changed-macos-x64.tar.gz`
             - **macOS (Apple Silicon)**: `what-changed-macos-arm64.tar.gz`
 
