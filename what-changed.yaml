@@ -26,6 +26,7 @@ targets:
   - name: smoke
     paths:
       - src
+      - smoke-tests
 
   - name: perf
     paths:

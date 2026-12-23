@@ -148,7 +148,7 @@ Both were driven through about sixty invocations covering every command, every o
 
 Both refuse the same configs, with the same message prefix and the same exit code. Only the diagnostic after the colon differs, because it comes from a different parser. Matching it exactly would have meant reproducing another library's error formatting, for text that nothing parses.
 
-The scenarios in `scripts/smoke-tests.sh` were also run against both, unchanged, and pass for both.
+The smoke test scenarios, which now live in [`smoke-tests/`](../smoke-tests), were also run against both, unchanged, and passed for both.
 
 ## Measurement caveats
 

@@ -93,7 +93,7 @@ run_target() {
             zig_run build test
             ;;
         smoke)
-            ./scripts/smoke-tests.sh --binary
+            ./scripts/smoke-tests.sh
             ;;
         perf)
             zig_run build perf
@@ -110,22 +110,29 @@ if [ "$FORCE" = true ]; then
     # "targets list" is every target the config declares that can run on this machine. Asking rather
     # than keeping a list here is what stops --force from running a target whose toolchain this
     # platform does not have.
+    #
+    # Asked in an assignment of its own, so a failure stops the script. Inside the here-string it
+    # would go unseen and leave the list empty.
+    #
+    LISTED_TARGETS="$(what_changed targets list)"
     TARGETS=()
     while IFS= read -r LINE; do
         if [ -n "$LINE" ]; then
             TARGETS+=("$LINE")
         fi
-    done <<< "$(what_changed targets list)"
+    done <<< "$LISTED_TARGETS"
     echo -e "${YELLOW}--force given, running every target that can run here.${NC}"
 else
     # read -r with a here-string keeps this to one subshell and no temporary file. An empty list
-    # leaves TARGETS empty, which is the "nothing changed" case.
+    # leaves TARGETS empty, which is the "nothing changed" case. The targets are asked for in an
+    # assignment of their own, so a failure stops the script rather than reading as that case.
+    CHANGED_TARGETS="$(what_changed targets)"
     TARGETS=()
     while IFS= read -r LINE; do
         if [ -n "$LINE" ]; then
             TARGETS+=("$LINE")
         fi
-    done <<< "$(what_changed targets)"
+    done <<< "$CHANGED_TARGETS"
 fi
 
 if [ ${#TARGETS[@]} -eq 0 ]; then

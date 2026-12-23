@@ -9,7 +9,7 @@
 
 ## Git in test scripts
 
-The marked `git init` in `scripts/smoke-tests.sh` is the only git command in the tests that may change state. Never add another: a previous `git add -A` there hit the real repository and overwrote its branch pointer and index.
+The marked `git init` in `smoke-tests/lib/what-changed.sh` is the only git command in the tests that may change state. Never add another: a `git add -A` in an earlier version of the tests hit the real repository and overwrote its branch pointer and index.
 
 ## Comments
 
@@ -50,4 +50,4 @@ Fixtures live in the test file that owns them and other test files import it, as
 
 ## Done means
 
-`zig build test`, `./scripts/smoke-tests.sh --binary` and `zig build perf` all pass. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+`zig build test`, `zig build release` followed by `./scripts/smoke-tests.sh`, and `zig build perf` all pass. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

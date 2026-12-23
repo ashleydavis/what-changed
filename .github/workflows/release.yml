@@ -220,12 +220,55 @@ jobs:
           if-no-files-found: error
 
   #
+  # smk, from smoker, which runs the smoke tests. It is built from smoker's main branch for every
+  # platform here, on one Linux runner, because Zig cross-compiles and the Zig action installs on
+  # Linux and macOS only. While smoker is a private repository, the SMOKER_TOKEN secret has to hold
+  # a token that may read it.
+  #
+  build-smk:
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Checkout smoker
+        uses: actions/checkout@v4
+        with:
+          repository: ashleydavis/smoker
+          token: ${{ secrets.SMOKER_TOKEN || github.token }}
+          path: tmp/smoker
+
+      - name: Setup Zig
+        uses: ./.github/actions/setup-zig
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Build smk for every platform
+        working-directory: tmp/smoker
+        run: |
+          set -euo pipefail
+          for platform in linux-x64:x86_64-linux linux-arm64:aarch64-linux \
+              macos-x64:x86_64-macos macos-arm64:aarch64-macos \
+              windows-x64:x86_64-windows windows-arm64:aarch64-windows; do
+            zig build -Dtarget="${platform#*:}" -Doptimize=ReleaseSafe \
+              --prefix "$GITHUB_WORKSPACE/tmp/smk/smk-${platform%%:*}"
+          done
+
+      - name: Upload smk
+        uses: actions/upload-artifact@v4
+        with:
+          name: smk
+          path: tmp/smk
+          if-no-files-found: error
+
+  #
   # The scenarios the source is put through, against the thing that actually ships, on the platform
   # it ships for. Cross-compilation gets the binaries built but proves nothing about whether they
   # run, so every one of them is exercised on a native runner, Windows included.
   #
   smoke-tests:
-    needs: build
+    needs: [build, build-smk]
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -233,26 +276,32 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: what-changed-linux-x64
+            smk: linux-x64
             binary-dir: bin/x64/linux
             binary-name: what-changed
           - os: ubuntu-24.04-arm
             artifact: what-changed-linux-arm64
+            smk: linux-arm64
             binary-dir: bin/arm64/linux
             binary-name: what-changed
           - os: macos-latest
             artifact: what-changed-macos-arm64
+            smk: macos-arm64
             binary-dir: bin/arm64/mac
             binary-name: what-changed
           - os: macos-15-intel
             artifact: what-changed-macos-x64
+            smk: macos-x64
             binary-dir: bin/x64/mac
             binary-name: what-changed
           - os: windows-latest
             artifact: what-changed-windows-x64
+            smk: windows-x64
             binary-dir: bin/x64/win
             binary-name: what-changed.exe
           - os: windows-11-arm
             artifact: what-changed-windows-arm64
+            smk: windows-arm64
             binary-dir: bin/arm64/win
             binary-name: what-changed.exe
     runs-on: ${{ matrix.os }}
@@ -279,12 +328,23 @@ jobs:
       - name: Check the executable runs
         run: ./${{ matrix.binary-dir }}/${{ matrix.binary-name }} --help
 
-      # The job names the binary it downloaded rather than leaving the script to work it out from
-      # the machine. On Windows the script cannot tell an ARM runner from an x64 one.
+      - name: Download smk
+        uses: actions/download-artifact@v4
+        with:
+          name: smk
+          path: tmp/smk
+
+      - name: Put smk on the PATH
+        run: |
+          chmod +x tmp/smk/smk-${{ matrix.smk }}/bin/*
+          echo "$GITHUB_WORKSPACE/tmp/smk/smk-${{ matrix.smk }}/bin" >> "$GITHUB_PATH"
+
+      # The job names the binary it downloaded rather than leaving the tests to work it out from
+      # the machine. On Windows they cannot tell an ARM runner from an x64 one.
       - name: Run smoke tests against the executable
         env:
           SMOKE_BINARY: ${{ matrix.binary-dir }}/${{ matrix.binary-name }}
-        run: ./scripts/smoke-tests.sh --binary
+        run: ./scripts/smoke-tests.sh
 
   create-release:
     timeout-minutes: 15

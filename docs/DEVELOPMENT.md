@@ -9,7 +9,7 @@ Needs [mise](https://mise.jdx.dev/), which fetches the Zig version set in [`mise
 ```bash
 git clone https://github.com/ashleydavis/what-changed.git
 cd what-changed
-mise install           # installs the pinned Zig
+mise install           # installs Zig and smk
 zig build release      # bin/x64/linux/what-changed
 ```
 
@@ -39,17 +39,28 @@ zig build test                        # every unit test, in both modules
 zig build                             # compiles the CLI (unoptimised)
 zig build release                     # the optimised binary the smoke tests drive
 zig build perf                        # benchmarks, fails if a stage blows its budget
-./scripts/smoke-tests.sh --binary     # checks against the real CLI process
+./scripts/smoke-tests.sh              # checks against the real CLI process, with smk
 ./scripts/test-everything.sh          # runs only what changed, then moves the baseline
 ```
 
-[`scripts/smoke-tests.sh`](../scripts/smoke-tests.sh) drives the compiled executable rather than the source, which is why it is run with `--binary`: what ships gets tested rather than trusted.
+## Smoke tests
 
-It picks the binary for the machine it runs on. To drive a different build, set `SMOKE_BINARY` to its path relative to the repository root:
+The smoke tests in [`smoke-tests/`](../smoke-tests) run the release build as a real process and check its exit codes, its output and the files it writes. They run with `smk`, from [smoker](https://github.com/ashleydavis/smoker), which runs each test in a directory of its own and several tests at once. `mise install` installs `smk` from the version in [`mise.toml`](../mise.toml). [`scripts/smoke-tests.sh`](../scripts/smoke-tests.sh) runs the tests with the `smk` on the `PATH`, or the one `SMK` names, and passes its arguments to `smk`:
+
+```bash
+zig build release
+./scripts/smoke-tests.sh                   # every test
+./scripts/smoke-tests.sh platforms init    # the tests named
+```
+
+The tests drive the release build rather than a debug one, so what ships is tested rather than trusted. `setup.sh` picks the build for the machine it runs on. Two environment variables change what runs:
 
 | Variable | Value | Why it is set |
 | --- | --- | --- |
-| `SMOKE_BINARY` | A path such as `bin/arm64/win/what-changed.exe` | Names the build to test. CI sets it for every platform, because the script cannot tell Windows on ARM from Windows on x64. |
+| `SMK` | The path to `smk` | Names the `smk` to run the tests with, when it is not on the `PATH`. |
+| `SMOKE_BINARY` | A path such as `bin/arm64/win/what-changed.exe` | Names the build to test. CI sets it for every platform, because the tests cannot tell Windows on ARM from Windows on x64. |
+
+Test runner directories go in `tmp/smoke-runs/`, and smk keeps the directory of a test that fails there, with its log, for you to look at. Each test's `test.md` says what it checks and why.
 
 ## Performance
 
