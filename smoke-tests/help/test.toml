@@ -1,0 +1,4 @@
+description = "Runs --help, then what-changed with no subcommand at all."
+expected = """
+Both exit 0 and print the usage text naming every subcommand, and neither reports changes.
+"""

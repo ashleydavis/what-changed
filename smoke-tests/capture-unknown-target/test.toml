@@ -1,0 +1,2 @@
+description = "Captures a target the config does not have."
+expected = "It fails and names the target."

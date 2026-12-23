@@ -1,0 +1,2 @@
+description = "Adds a file after the baseline, then runs summary."
+expected = "The new file is reported under the target that watches it."

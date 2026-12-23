@@ -1,0 +1,2 @@
+description = "Runs summary in a directory that is not a git repository."
+expected = "It fails and names the git ls-files command that failed."

@@ -1,0 +1,5 @@
+description = "Runs changes and targets with --output json and yaml, then with an unknown format."
+expected = """
+JSON and YAML hold the change without the text report. The unknown format is refused,
+naming text, json and yaml.
+"""

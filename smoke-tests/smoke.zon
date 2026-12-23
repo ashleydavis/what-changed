@@ -1,4 +1,0 @@
-.{
-    // Every test runs the CLI a handful of times on a few small files, so a minute is plenty.
-    .timeout_seconds = 60,
-}

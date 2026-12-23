@@ -1,0 +1,5 @@
+description = "Starts twelve baseline captures at the same time, one for each target."
+expected = """
+Every capture exits 0, baseline show lists all twelve targets, and targets names none of
+them.
+"""

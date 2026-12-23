@@ -1,0 +1,2 @@
+description = "Runs init in a directory that already has a config."
+expected = "The config is unchanged, and .gitignore gains the .what-changed/ line."

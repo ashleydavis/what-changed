@@ -1,0 +1,7 @@
+description = """
+Edits a file one target watches, then runs summary, targets, changes and summary again.
+"""
+expected = """
+The edit is reported under its target alone, changes lists it without targets, and a
+second summary still reports it.
+"""

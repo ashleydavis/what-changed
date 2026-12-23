@@ -1,0 +1,2 @@
+description = "Edits a .md file, an extension the config ignores, then runs summary."
+expected = "The file is not reported."

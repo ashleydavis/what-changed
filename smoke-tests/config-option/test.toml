@@ -1,0 +1,6 @@
+description = """
+Runs summary with --config and no value, then with a config file that does not exist.
+"""
+expected = """
+Both fail. The second names the missing file, which shows --config reached the subcommand.
+"""

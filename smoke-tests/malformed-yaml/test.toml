@@ -1,0 +1,2 @@
+description = "Runs summary with a YAML config that has bad indentation."
+expected = 'It fails with "not valid YAML" rather than falling back to a default config.'

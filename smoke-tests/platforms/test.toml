@@ -1,0 +1,8 @@
+description = """
+Uses a config with a target for this platform and one for another, then changes a file and
+runs targets, summary and targets list.
+"""
+expected = """
+The other platform's target is never named as affected, summary reports it as
+wrong-platform, and JSON records whether each target applies here.
+"""

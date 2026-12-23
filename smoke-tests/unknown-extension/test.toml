@@ -1,0 +1,2 @@
+description = "Runs summary with --config pointing at a .conf file."
+expected = "It refuses the file for its extension rather than reading it as YAML or JSON."

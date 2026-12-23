@@ -1,0 +1,4 @@
+description = "Runs summary in a directory with no config file."
+expected = """
+It exits 1 and names every config file it looked for: what-changed.yaml, .yml and .json.
+"""

@@ -1,0 +1,2 @@
+description = "Edits and adds files, captures the baseline again, then runs summary."
+expected = "summary reports no changed files."

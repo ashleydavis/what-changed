@@ -1,0 +1,5 @@
+description = "Runs init in an empty directory, then runs it again."
+expected = """
+The first writes what-changed.yaml and a .gitignore holding .what-changed/. The second
+exits 0 and says the project is set up already.
+"""

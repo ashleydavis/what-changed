@@ -1,0 +1,4 @@
+description = "Runs summary and targets in a repository with no baseline."
+expected = """
+summary says there is no baseline and still lists every file. targets names every target.
+"""

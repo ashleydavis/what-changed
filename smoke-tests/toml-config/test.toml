@@ -1,0 +1,2 @@
+description = "Runs summary with --config pointing at a TOML file."
+expected = "It refuses the file for its extension rather than parsing it."

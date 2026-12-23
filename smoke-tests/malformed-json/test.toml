@@ -1,0 +1,2 @@
+description = "Runs summary with a JSON config that is cut short."
+expected = 'It fails with "not valid JSON", naming the format the file is in.'

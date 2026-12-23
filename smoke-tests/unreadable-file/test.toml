@@ -1,0 +1,5 @@
+description = "Makes a source file unreadable with chmod 000, then runs changes in text and JSON."
+expected = """
+Both report the file with "permission denied". As root or on Windows, where chmod cannot
+do this, the test passes without checking.
+"""

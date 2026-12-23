@@ -1,0 +1,2 @@
+description = "Runs summary with a config whose targets list is empty."
+expected = "It fails and names the targets field."

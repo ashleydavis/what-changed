@@ -1,0 +1,4 @@
+description = "Runs --version, -v, version and version --output json."
+expected = """
+Each exits 0. version names the build, and the JSON holds the version and the commit hash.
+"""

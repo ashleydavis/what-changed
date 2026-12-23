@@ -1,0 +1,2 @@
+description = "Runs what-changed with an option it does not have."
+expected = "It exits non-zero and names the option."

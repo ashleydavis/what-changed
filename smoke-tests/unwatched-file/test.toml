@@ -1,0 +1,2 @@
+description = "Adds a file no target watches, then runs summary."
+expected = 'The file is listed under "Watched by no target".'

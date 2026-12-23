@@ -1,0 +1,2 @@
+description = "Captures the baseline, then runs summary and targets."
+expected = "The capture exits 0. summary reports no changed files, and targets names no target."
