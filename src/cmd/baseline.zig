@@ -119,7 +119,7 @@ fn describeUnusable(source: wc.cache_store.JsonObjectFile) ?[]const u8 {
 //
 // Builds the `baseline` command. Returns it owned by the caller.
 //
-pub fn baselineCommand(allocator: std.mem.Allocator) !*Command {
+pub fn buildBaselineCommand(allocator: std.mem.Allocator) !*Command {
     const cmd = try Command.create(allocator, "baseline");
     errdefer cmd.destroy(allocator);
 

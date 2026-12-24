@@ -210,7 +210,7 @@ test "baselineSetCommand hands the names through to the run" {
     try testing.expectEqualStrings("Captured the baseline for 1 target(s): unit.\n", scenario.printed());
 }
 
-test "baselineCommand declares capture, reset and show, with capture's aliases" {
+test "buildBaselineCommand declares capture, reset and show, with capture's aliases" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -218,7 +218,7 @@ test "baselineCommand declares capture, reset and show, with capture's aliases" 
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try baseline.baselineCommand(allocator);
+    const command = try baseline.buildBaselineCommand(allocator);
     defer command.destroy(allocator);
 
     try testing.expectEqualStrings("baseline", command.get_name());
@@ -245,7 +245,7 @@ test "baseline capture takes its target names through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try baseline.baselineCommand(allocator);
+    const command = try baseline.buildBaselineCommand(allocator);
     defer command.destroy(allocator);
 
     //
@@ -271,7 +271,7 @@ test "the capture help warns against capturing a suite that did not run" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try baseline.baselineCommand(allocator);
+    const command = try baseline.buildBaselineCommand(allocator);
     defer command.destroy(allocator);
 
     //

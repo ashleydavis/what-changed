@@ -149,7 +149,7 @@ test "cacheReset cannot reach the baseline, because they are different directori
     try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, ".what-changed/cache/file-hashes.json"));
 }
 
-test "cacheCommand declares capture, reset and show, with capture's alias" {
+test "buildCacheCommand declares capture, reset and show, with capture's alias" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -157,7 +157,7 @@ test "cacheCommand declares capture, reset and show, with capture's alias" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try cache.cacheCommand(allocator);
+    const command = try cache.buildCacheCommand(allocator);
     defer command.destroy(allocator);
 
     try testing.expectEqualStrings("cache", command.get_name());
@@ -176,7 +176,7 @@ test "cache capture takes --config through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try cache.cacheCommand(allocator);
+    const command = try cache.buildCacheCommand(allocator);
     defer command.destroy(allocator);
 
     //

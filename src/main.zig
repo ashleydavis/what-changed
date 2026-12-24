@@ -73,8 +73,8 @@ pub fn buildProgram(allocator: std.mem.Allocator) !*commander.Command {
     _ = program.add_command(allocator, try summary_cmd.buildSummaryCommand(allocator), .{});
     _ = program.add_command(allocator, try changes_cmd.buildChangesCommand(allocator), .{});
     _ = program.add_command(allocator, try targets_cmd.buildTargetsCommand(allocator), .{});
-    _ = program.add_command(allocator, try baseline_cmd.baselineCommand(allocator), .{});
-    _ = program.add_command(allocator, try cache_cmd.cacheCommand(allocator), .{});
+    _ = program.add_command(allocator, try baseline_cmd.buildBaselineCommand(allocator), .{});
+    _ = program.add_command(allocator, try cache_cmd.buildCacheCommand(allocator), .{});
     _ = program.add_command(allocator, try version_cmd.buildVersionCommand(allocator), .{});
 
     try program.check_definition();

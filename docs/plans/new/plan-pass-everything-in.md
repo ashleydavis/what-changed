@@ -90,9 +90,11 @@ Before each step, check the facts it names (file names, function names, line num
   - In `../commander/src/command.zig`, replace `OutputConfiguration.environ_map` with `out_has_colors: bool` and `err_has_colors: bool`. `read_terminal_output(io, environ_map, output)` fills them in. `output_has_colors` reads the booleans. Update commander-zig's tests, `examples/*.zig` and its docs (`README.md`, `docs/guide.md`, `docs/options-in-depth.md`, `docs/help-in-depth.md`), and run its `mise exec -- zig build test` and `mise exec -- zig build examples` from `../commander`.
   - In what-changed, remove `child_environ` (or `environ`) from every struct. Functions that spawn git take `environ: ?*const std.process.Environ.Map` as a parameter. The CLI passes null; tests pass a map they declare and free.
 
-- [ ] **10. Give the command builders standard names.** Commit title: "Renamed the command builders to build<Name>Command".
+- [x] **10. Give the command builders standard names.** Commit title: "Renamed the command builders to build<Name>Command".
   - Rename `baselineCommand` in `src/cmd/baseline.zig` to `buildBaselineCommand` and `cacheCommand` in `src/cmd/cache.zig` to `buildCacheCommand`, so every command builder is named `build<Name>Command` like the others. Update their callers in `src/main.zig` and their tests.
   - Rename nothing else.
+
+  Summary: `baselineCommand` is `buildBaselineCommand` and `cacheCommand` is `buildCacheCommand`, with their callers in `src/main.zig`, their tests' calls and the two test names. Nothing else changed. `zig build test` 386/386.
 
 - [ ] **11. Tidy up after the move to commander-zig.** Commit title: "Tidied the command files after the move to commander-zig".
   - In `src/cmd/*.zig`, write each command's action inline, as an anonymous struct's function passed to `.action(...)`. Every function is `pub`; functions meant to be private get a `__` prefix.

@@ -75,7 +75,7 @@ pub fn cacheShowCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []const u
 //
 // Builds the `cache` command. Returns it owned by the caller.
 //
-pub fn cacheCommand(allocator: std.mem.Allocator) !*Command {
+pub fn buildCacheCommand(allocator: std.mem.Allocator) !*Command {
     const cmd = try Command.create(allocator, "cache");
     errdefer cmd.destroy(allocator);
 
