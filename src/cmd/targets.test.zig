@@ -24,12 +24,11 @@ test "targetsCommand names only the affected targets" {
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context(testing.io);
-    _ = try wc.run.runBaseline(&context, .{}, &.{});
+    try wc.run.runBaseline(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
     try scenario.write(testing.io, "src/a.ts", "edited");
     scenario.clear();
 
-    try testing.expectEqual(@as(u8, 0), try targets.targetsCommand(&context, .{}));
+    try targets.targetsCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expectEqualStrings("unit\n", scenario.printed());
 }
 
@@ -39,15 +38,14 @@ test "targetsListCommand names every runnable target whatever has changed" {
 
     try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try wc.run.runBaseline(&context, .{}, &.{});
+    try wc.run.runBaseline(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
 
     scenario.clear();
-    _ = try targets.targetsCommand(&context, .{});
+    try targets.targetsCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expectEqualStrings("", scenario.printed());
 
     scenario.clear();
-    try testing.expectEqual(@as(u8, 0), try targets.targetsListCommand(&context, .{}));
+    try targets.targetsListCommand(scenario.allocator(), testing.io, scenario.temporary.path, "linux", &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expectEqualStrings("unit\ndocumentation\n", scenario.printed());
 }
 
@@ -69,8 +67,7 @@ test "targetsListCommand excludes a target that cannot run here" {
         \\      - darwin
     , &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try targets.targetsListCommand(&context, .{});
+    try targets.targetsListCommand(scenario.allocator(), testing.io, scenario.temporary.path, "linux", &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expectEqualStrings("here-only\n", scenario.printed());
 }
 
@@ -78,8 +75,7 @@ test "buildTargetsCommand declares the list subcommand and turns positional opti
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    const command = targets.buildTargetsCommand(&context);
+    const command = targets.buildTargetsCommand(scenario.allocator());
 
     try testing.expectEqualStrings("targets", command.command_name);
     try testing.expect(command.positional_options);
@@ -91,18 +87,23 @@ test "--output after list reaches the subcommand rather than its parent" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
-
-    const context = scenario.context(testing.io);
-    const command = targets.buildTargetsCommand(&context);
-
-    var captured = std.Io.Writer.Allocating.init(scenario.allocator());
-    var program = commander.Program{ .out = &captured.writer };
-    try commander.parse(&program, command, &.{ "list", "--output", "json" });
+    const command = targets.buildTargetsCommand(scenario.allocator());
 
     //
-    // The regression guard, driven through the parser rather than by calling the action directly:
-    // the request for json has to reach the subcommand.
+    // The real action reads the process's working directory, so parsing through to it would report
+    // on whatever directory the tests run in. A parse that runs nothing still fills in what the
+    // action would have read.
     //
-    try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"targets\"") != null);
+    const list = command.findSubcommand("list").?;
+    _ = command.action(harness.doNothing);
+    _ = list.action(harness.doNothing);
+
+    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
+    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "list", "--output", "json" });
+
+    //
+    // The regression guard, driven through the parser: the request for json has to reach the
+    // subcommand.
+    //
+    try testing.expectEqualStrings("json", list.optionValue("output").?);
 }

@@ -11,8 +11,7 @@ test "resolveBaselinePath resolves the config's path against the config's direct
 
     try scenario.write(testing.io, "what-changed.yaml", "baselinePath: recorded/base.json\ntargets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context(testing.io);
-    const path = try baseline.resolveBaselinePath(&context, .{});
+    const path = try baseline.resolveBaselinePath(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.errors.writer, .{});
     try testing.expect(std.mem.endsWith(u8, path, "/recorded/base.json"));
     try testing.expect(std.mem.startsWith(u8, path, scenario.temporary.path));
 }
@@ -23,8 +22,7 @@ test "resolveBaselinePath falls back to the default location" {
 
     try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context(testing.io);
-    try testing.expect(std.mem.endsWith(u8, try baseline.resolveBaselinePath(&context, .{}), "/.what-changed/baseline.json"));
+    try testing.expect(std.mem.endsWith(u8, try baseline.resolveBaselinePath(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.errors.writer, .{}), "/.what-changed/baseline.json"));
 }
 
 test "baselineShowCommand says nothing is captured when nothing is" {
@@ -33,8 +31,7 @@ test "baselineShowCommand says nothing is captured when nothing is" {
 
     try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context(testing.io);
-    try testing.expectEqual(@as(u8, 0), try baseline.baselineShowCommand(&context, .{}));
+    try baseline.baselineShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "Baseline file: ") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "No target has been captured yet") != null);
 }
@@ -46,8 +43,7 @@ test "baselineShowCommand says a damaged baseline is there rather than never cap
     try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
     try scenario.write(testing.io, ".what-changed/baseline.json", "{ not json");
 
-    const context = scenario.context(testing.io);
-    try testing.expectEqual(@as(u8, 0), try baseline.baselineShowCommand(&context, .{}));
+    try baseline.baselineShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
 
     //
     // The file is sitting right there, so saying nothing has ever been captured would send someone
@@ -64,8 +60,7 @@ test "baselineShowCommand says a baseline holding the wrong kind of JSON is ther
     try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
     try scenario.write(testing.io, ".what-changed/baseline.json", "[1, 2]");
 
-    const context = scenario.context(testing.io);
-    _ = try baseline.baselineShowCommand(&context, .{});
+    try baseline.baselineShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "The file is there and does not hold a JSON object.") != null);
 }
 
@@ -76,8 +71,7 @@ test "baselineShowCommand reports the file's status in json" {
     try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
     try scenario.write(testing.io, ".what-changed/baseline.json", "{ not json");
 
-    const context = scenario.context(testing.io);
-    _ = try baseline.baselineShowCommand(&context, .{ .output = "json" });
+    try baseline.baselineShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"status\": \"notJson\"") != null);
 
     scenario.clear();
@@ -90,8 +84,7 @@ test "baselineShowCommand reports the file's status in json" {
     defer fresh.destroy(testing.io);
     try fresh.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const fresh_context = fresh.context(testing.io);
-    _ = try baseline.baselineShowCommand(&fresh_context, .{ .output = "json" });
+    try baseline.baselineShowCommand(fresh.allocator(), testing.io, fresh.temporary.path, &fresh.captured.writer, &fresh.errors.writer, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, fresh.printed(), "\"status\": \"absent\"") != null);
 }
 
@@ -105,11 +98,10 @@ test "baselineShowCommand counts each captured target, in name order" {
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context(testing.io);
-    _ = try baseline.baselineSetCommand(&context, .{}, &.{});
+    try baseline.baselineSetCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
     scenario.clear();
 
-    _ = try baseline.baselineShowCommand(&context, .{});
+    try baseline.baselineShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "2 target(s) captured:") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "  docs: 1 file(s)") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "  unit: 2 file(s)") != null);
@@ -121,11 +113,10 @@ test "baselineShowCommand renders json when asked" {
 
     try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try baseline.baselineSetCommand(&context, .{}, &.{});
+    try baseline.baselineSetCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
     scenario.clear();
 
-    _ = try baseline.baselineShowCommand(&context, .{ .output = "json" });
+    try baseline.baselineShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"baselinePath\"") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"name\": \"unit\"") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"fileCount\": 1") != null);
@@ -137,15 +128,14 @@ test "baselineResetCommand empties the baseline and says so" {
 
     try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try baseline.baselineSetCommand(&context, .{}, &.{});
+    try baseline.baselineSetCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
     scenario.clear();
 
-    try testing.expectEqual(@as(u8, 0), try baseline.baselineResetCommand(&context, .{}));
+    try baseline.baselineResetCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expectEqualStrings("Baseline reset. The next report will treat every file as new.\n", scenario.printed());
 
     scenario.clear();
-    _ = try baseline.baselineShowCommand(&context, .{});
+    try baseline.baselineShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "No target has been captured yet") != null);
 }
 
@@ -155,8 +145,7 @@ test "baselineResetCommand leaves the file behind rather than deleting it" {
 
     try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try baseline.baselineResetCommand(&context, .{});
+    try baseline.baselineResetCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
 
     //
     // Written rather than deleted, for the same reason the cache reset writes: a delete of a
@@ -174,8 +163,7 @@ test "baselineSetCommand hands the names through to the run" {
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context(testing.io);
-    _ = try baseline.baselineSetCommand(&context, .{}, &.{"unit"});
+    try baseline.baselineSetCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{"unit"});
     try testing.expectEqualStrings("Captured the baseline for 1 target(s): unit.\n", scenario.printed());
 }
 
@@ -183,8 +171,7 @@ test "baselineCommand declares capture, reset and show, with capture's aliases" 
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    const command = baseline.baselineCommand(&context);
+    const command = baseline.baselineCommand(scenario.allocator());
 
     try testing.expectEqualStrings("baseline", command.command_name);
     try testing.expect(command.findSubcommand("capture") != null);
@@ -206,27 +193,28 @@ test "baseline capture takes its target names through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n  - name: docs\n    paths:\n      - documentation\n", &.{
-        .{ "src/a.ts", "one" },
-        .{ "documentation/g.txt", "docs" },
-    });
+    const command = baseline.baselineCommand(scenario.allocator());
 
-    const context = scenario.context(testing.io);
-    const command = baseline.baselineCommand(&context);
+    //
+    // The real action reads the process's working directory, so parsing through to it would report
+    // on whatever directory the tests run in. A parse that runs nothing still fills in what the
+    // action would have read.
+    //
+    const capture = command.findSubcommand("capture").?;
+    _ = capture.action(harness.doNothing);
 
-    var captured = std.Io.Writer.Allocating.init(scenario.allocator());
-    var program = commander.Program{ .out = &captured.writer };
-    try commander.parse(&program, command, &.{ "capture", "unit" });
+    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
+    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "capture", "unit" });
 
-    try testing.expectEqualStrings("Captured the baseline for 1 target(s): unit.\n", scenario.printed());
+    try testing.expectEqual(@as(usize, 1), capture.processed_args.len);
+    try testing.expectEqualStrings("unit", capture.processed_args[0]);
 }
 
 test "the capture help warns against capturing a suite that did not run" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    const command = baseline.baselineCommand(&context);
+    const command = baseline.baselineCommand(scenario.allocator());
     const help = try commander.renderHelp(scenario.allocator(), command.findSubcommand("capture").?);
 
     try testing.expect(std.mem.indexOf(u8, help, "only after that target has actually passed") != null);

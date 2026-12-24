@@ -13,8 +13,7 @@ test "resolveCacheDir resolves the config's path against the config's directory"
 
     try scenario.write(testing.io, "what-changed.yaml", "cacheDir: tmp/hashes\ntargets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context(testing.io);
-    const directory = try cache.resolveCacheDir(&context, .{});
+    const directory = try cache.resolveCacheDir(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.errors.writer, .{});
     try testing.expect(std.mem.endsWith(u8, directory, "/tmp/hashes"));
     try testing.expect(std.mem.startsWith(u8, directory, scenario.temporary.path));
 }
@@ -25,8 +24,7 @@ test "resolveCacheDir falls back to the default location" {
 
     try scenario.write(testing.io, "what-changed.yaml", ONE_TARGET_CONFIG);
 
-    const context = scenario.context(testing.io);
-    try testing.expect(std.mem.endsWith(u8, try cache.resolveCacheDir(&context, .{}), "/.what-changed/cache"));
+    try testing.expect(std.mem.endsWith(u8, try cache.resolveCacheDir(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.errors.writer, .{}), "/.what-changed/cache"));
 }
 
 test "cacheShowCommand says where the cache is and how much is in it" {
@@ -35,11 +33,10 @@ test "cacheShowCommand says where the cache is and how much is in it" {
 
     try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
 
-    const context = scenario.context(testing.io);
-    _ = try cache.cacheCaptureCommand(&context, .{});
+    try cache.cacheCaptureCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{});
     scenario.clear();
 
-    try testing.expectEqual(@as(u8, 0), try cache.cacheShowCommand(&context, .{}));
+    try cache.cacheShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "Cache directory: ") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "2 file hash(es) cached.") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "This is a file hash cache only.") != null);
@@ -51,8 +48,7 @@ test "cacheShowCommand reports an empty cache rather than failing" {
 
     try scenario.write(testing.io, "what-changed.yaml", ONE_TARGET_CONFIG);
 
-    const context = scenario.context(testing.io);
-    _ = try cache.cacheShowCommand(&context, .{});
+    try cache.cacheShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "0 file hash(es) cached.") != null);
 }
 
@@ -62,11 +58,10 @@ test "cacheShowCommand renders json when asked" {
 
     try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try cache.cacheCaptureCommand(&context, .{});
+    try cache.cacheCaptureCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{});
     scenario.clear();
 
-    _ = try cache.cacheShowCommand(&context, .{ .output = "json" });
+    try cache.cacheShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"cacheDir\"") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"entryCount\": 1") != null);
 }
@@ -77,8 +72,7 @@ test "cacheCaptureCommand stores the hashes and says how many" {
 
     try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
 
-    const context = scenario.context(testing.io);
-    try testing.expectEqual(@as(u8, 0), try cache.cacheCaptureCommand(&context, .{}));
+    try cache.cacheCaptureCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expectEqualStrings("Cache captured. 2 file hash(es) stored. The baseline is untouched.\n", scenario.printed());
 }
 
@@ -88,16 +82,15 @@ test "cacheResetCommand empties the cache and leaves the baseline alone" {
 
     try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try wc.run.runBaseline(&context, .{}, &.{});
-    _ = try cache.cacheCaptureCommand(&context, .{});
+    try wc.run.runBaseline(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
+    try cache.cacheCaptureCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{});
     scenario.clear();
 
-    try testing.expectEqual(@as(u8, 0), try cache.cacheResetCommand(&context, .{}));
+    try cache.cacheResetCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expectEqualStrings("Cache reset. The next report will rehash every file. The baseline is untouched.\n", scenario.printed());
 
     scenario.clear();
-    _ = try cache.cacheShowCommand(&context, .{});
+    try cache.cacheShowCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "0 file hash(es) cached.") != null);
 
     //
@@ -105,7 +98,7 @@ test "cacheResetCommand empties the cache and leaves the baseline alone" {
     // "cache reset" would quietly become "run everything again".
     //
     scenario.clear();
-    _ = try wc.run.compareFileTree(&context, .{ .options = .{}, .mode = .summary });
+    try wc.run.compareFileTree(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "No files have changed since the baseline") != null);
 }
 
@@ -115,9 +108,8 @@ test "cacheReset cannot reach the baseline, because they are different directori
 
     try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try wc.run.runBaseline(&context, .{}, &.{});
-    _ = try cache.cacheResetCommand(&context, .{});
+    try wc.run.runBaseline(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
+    try cache.cacheResetCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{});
 
     //
     // The cache is under its own subdirectory precisely so this can never go wrong.
@@ -130,8 +122,7 @@ test "cacheCommand declares capture, reset and show, with capture's alias" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    const command = cache.cacheCommand(&context);
+    const command = cache.cacheCommand(scenario.allocator());
 
     try testing.expectEqualStrings("cache", command.command_name);
     try testing.expect(command.findSubcommand("capture") != null);
@@ -141,18 +132,22 @@ test "cacheCommand declares capture, reset and show, with capture's alias" {
     try testing.expect(command.findSubcommand("show").?.findOption("--output") != null);
 }
 
-test "cache capture runs through the parser" {
+test "cache capture takes --config through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
+    const command = cache.cacheCommand(scenario.allocator());
 
-    const context = scenario.context(testing.io);
-    const command = cache.cacheCommand(&context);
+    //
+    // The real action reads the process's working directory, so parsing through to it would report
+    // on whatever directory the tests run in. A parse that runs nothing still fills in what the
+    // action would have read.
+    //
+    const capture = command.findSubcommand("capture").?;
+    _ = capture.action(harness.doNothing);
 
-    var captured = std.Io.Writer.Allocating.init(scenario.allocator());
-    var program = commander.Program{ .out = &captured.writer };
-    try commander.parse(&program, command, &.{"capture"});
+    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
+    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "capture", "--config", "other.yaml" });
 
-    try testing.expectEqualStrings("Cache captured. 2 file hash(es) stored. The baseline is untouched.\n", scenario.printed());
+    try testing.expectEqualStrings("other.yaml", capture.optionValue("config").?);
 }

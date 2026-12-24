@@ -11,15 +11,14 @@ const summary_cmd = @import("cmd/summary.zig");
 const targets_cmd = @import("cmd/targets.zig");
 const version_cmd = @import("cmd/version.zig");
 
-const Context = wc.run.Context;
-
 //
 // The entry point. It holds nothing but the command line definition and the wiring from the real
 // process to the flow in lib/run.zig, so there is nothing here that a test would want to reach.
 //
-// Everything the flows need from the world outside them (the working directory, the file lister, the
-// platform, where output goes) is gathered here and passed in. That is the whole reason the rest of
-// the tool can be tested without a git repository and without touching the process's own state.
+// Each command's action gathers what its flow needs from the world outside it (the working
+// directory, the file lister, the platform, where output goes) and passes it in. That is the whole
+// reason the flows can be tested without a git repository and without touching the process's own
+// state.
 //
 
 //
@@ -48,8 +47,8 @@ const HELP_EXAMPLES =
 //
 // Builds the whole command line: the program, its options, and every subcommand.
 //
-pub fn buildProgram(context: *const Context) *commander.Command {
-    const program = commander.program(context.allocator)
+pub fn buildProgram(allocator: std.mem.Allocator) *commander.Command {
+    const program = commander.program(allocator)
         .name("what-changed")
         .description("Reports which files have changed since the recorded baseline, and which of the project's targets those changes fall under.")
         //
@@ -66,13 +65,13 @@ pub fn buildProgram(context: *const Context) *commander.Command {
     // First, because it is the first thing a new project runs: everything below it needs a config,
     // and this is what writes one.
     //
-    program.addCommand(init_cmd.buildInitCommand(context));
-    program.addCommand(summary_cmd.buildSummaryCommand(context));
-    program.addCommand(changes_cmd.buildChangesCommand(context));
-    program.addCommand(targets_cmd.buildTargetsCommand(context));
-    program.addCommand(baseline_cmd.baselineCommand(context));
-    program.addCommand(cache_cmd.cacheCommand(context));
-    program.addCommand(version_cmd.buildVersionCommand(context));
+    program.addCommand(init_cmd.buildInitCommand(allocator));
+    program.addCommand(summary_cmd.buildSummaryCommand(allocator));
+    program.addCommand(changes_cmd.buildChangesCommand(allocator));
+    program.addCommand(targets_cmd.buildTargetsCommand(allocator));
+    program.addCommand(baseline_cmd.baselineCommand(allocator));
+    program.addCommand(cache_cmd.cacheCommand(allocator));
+    program.addCommand(version_cmd.buildVersionCommand(allocator));
 
     return program;
 }
@@ -132,37 +131,7 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *std.Io.Wri
         try widened.append(allocator, argument);
     }
 
-    const cwd = std.process.currentPathAlloc(init.io, allocator) catch |err| {
-        try stderr.print("Failed to read the working directory: {s}\n", .{wc.files.describeError(err)});
-        return error.Failed;
-    };
-
-    //
-    // Asks git, and lives until the run returns, which is as long as the context points at it.
-    //
-    const git_lister: wc.list_files.FileLister = .{ .list = wc.list_files.listRepoFiles };
-
-    const context = try allocator.create(Context);
-    context.* = .{
-        .allocator = allocator,
-        //
-        // The one the runtime handed the process, so every filesystem call the run makes goes
-        // through a single implementation rather than one each part stood up for itself.
-        //
-        .io = init.io,
-        //
-        // The process's own environment, passed down rather than left for `git ls-files` to inherit,
-        // so what the tool reports on is decided by something the run was handed.
-        //
-        .environ = init.environ_map,
-        .cwd = cwd,
-        .list_files = &git_lister,
-        .platform = platformName(),
-        .stdout = stdout,
-        .stderr = stderr,
-    };
-
-    const program = buildProgram(context);
+    const program = buildProgram(allocator);
 
     //
     // With no subcommand there is nothing to do, so the usage text is what the user wants. Doing a
@@ -174,8 +143,8 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *std.Io.Wri
         return 0;
     }
 
-    var runner = commander.Program{ .out = stdout };
-    commander.parse(&runner, program, widened.items) catch |err| switch (err) {
+    var runner = commander.Program{ .out = stdout, .err = stderr };
+    commander.parse(allocator, init.io, &runner, program, widened.items) catch |err| switch (err) {
         //
         // Help and the version printed successfully, which is not a failure.
         //
@@ -193,9 +162,10 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *std.Io.Wri
         },
 
         error.OutOfMemory => return error.OutOfMemory,
+        error.WriteFailed => return error.WriteFailed,
     };
 
-    return runner.exit_code;
+    return 0;
 }
 
 //

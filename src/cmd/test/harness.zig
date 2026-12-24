@@ -1,8 +1,6 @@
 const std = @import("std");
 const wc = @import("what-changed");
 
-const Context = wc.run.Context;
-
 //
 // What the command tests are driven with: a throwaway project on disk, a file list the test chose,
 // and somewhere to collect what was printed.
@@ -17,7 +15,7 @@ const Context = wc.run.Context;
 // Public only so the tests in harness.test.zig can reach it. Nothing else calls it.
 //
 //
-pub fn listFromScenario(lister: *const wc.list_files.FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+pub fn listFromScenario(lister: *const wc.list_files.FileLister, io: std.Io, environ: ?*const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     _ = io;
     _ = environ;
     _ = root_dir;
@@ -26,6 +24,16 @@ pub fn listFromScenario(lister: *const wc.list_files.FileLister, io: std.Io, env
     // a reason.
     _ = stderr;
     return allocator.dupe([]const u8, lister.files);
+}
+
+//
+// An action that does nothing, put in place of a command's real one so a test can parse through to
+// the command and read back what the parse gave it.
+//
+pub fn doNothing(gpa: std.mem.Allocator, io: std.Io, command: *wc.commander.Command) anyerror!void {
+    _ = gpa;
+    _ = io;
+    _ = command;
 }
 
 //
@@ -38,16 +46,9 @@ pub const Scenario = struct {
     errors: std.Io.Writer.Allocating,
 
     //
-    // Answers with the files `project` wrote. The context points at it, so a project written after
-    // the context was made is still what the command sees.
+    // Answers with the files `project` wrote.
     //
     file_lister: wc.list_files.FileLister,
-
-    //
-    // Empty, because the scenario's lister never spawns anything. Held here so the context can point
-    // at a real map rather than the test run's own environment.
-    //
-    environ: std.process.Environ.Map,
 
     //
     // Makes an empty project in a throwaway directory.
@@ -60,10 +61,8 @@ pub const Scenario = struct {
             .captured = undefined,
             .errors = undefined,
             .file_lister = .{ .list = listFromScenario },
-            .environ = undefined,
         };
         scenario.temporary = try wc.files.TemporaryDir.create(io, std.testing.allocator);
-        scenario.environ = std.process.Environ.Map.init(scenario.arena.allocator());
         scenario.captured = std.Io.Writer.Allocating.init(scenario.arena.allocator());
         scenario.errors = .init(std.testing.allocator);
         return scenario;
@@ -105,30 +104,6 @@ pub const Scenario = struct {
             try paths.append(self.allocator(), entry[0]);
         }
         self.file_lister.files = try paths.toOwnedSlice(self.allocator());
-    }
-
-    //
-    // The context a command is driven with, reporting the platform as Linux unless a test says
-    // otherwise.
-    //
-    pub fn context(self: *Scenario, io: std.Io) Context {
-        return self.contextOn(io, "linux");
-    }
-
-    //
-    // The context a command is driven with, on a chosen platform.
-    //
-    pub fn contextOn(self: *Scenario, io: std.Io, platform: []const u8) Context {
-        return .{
-            .allocator = self.allocator(),
-            .io = io,
-            .environ = &self.environ,
-            .cwd = self.temporary.path,
-            .list_files = &self.file_lister,
-            .platform = platform,
-            .stdout = &self.captured.writer,
-            .stderr = &self.errors.writer,
-        };
     }
 
     //

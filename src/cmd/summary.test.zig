@@ -24,12 +24,11 @@ test "summaryCommand groups the changes under their targets" {
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context(testing.io);
-    _ = try wc.run.runBaseline(&context, .{}, &.{});
+    try wc.run.runBaseline(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
     try scenario.write(testing.io, "src/a.ts", "edited");
     scenario.clear();
 
-    try testing.expectEqual(@as(u8, 0), try summary.summaryCommand(&context, .{}));
+    try summary.summaryCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "unit: 1 changed") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "documentation: unchanged") != null);
 }
@@ -40,8 +39,7 @@ test "summaryCommand honours --output" {
 
     try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context(testing.io);
-    _ = try summary.summaryCommand(&context, .{ .output = "json" });
+    try summary.summaryCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"appliesHere\"") != null);
 }
 
@@ -49,8 +47,7 @@ test "buildSummaryCommand declares the options and help the command line promise
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    const command = summary.buildSummaryCommand(&context);
+    const command = summary.buildSummaryCommand(scenario.allocator());
 
     try testing.expectEqualStrings("summary", command.command_name);
     try testing.expect(command.findOption("--config") != null);
@@ -59,19 +56,22 @@ test "buildSummaryCommand declares the options and help the command line promise
     try testing.expect(command.action_fn != null);
 }
 
-test "the summary command runs its action through the parser" {
+test "the summary command takes its options through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    const command = summary.buildSummaryCommand(scenario.allocator());
 
-    const context = scenario.context(testing.io);
-    const command = summary.buildSummaryCommand(&context);
+    //
+    // The real action reads the process's working directory, so parsing through to it would report
+    // on whatever directory the tests run in. A parse that runs nothing still fills in what the
+    // action would have read.
+    //
+    _ = command.action(harness.doNothing);
 
-    var captured = std.Io.Writer.Allocating.init(scenario.allocator());
-    var program = commander.Program{ .out = &captured.writer };
-    try commander.parse(&program, command, &.{});
+    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
+    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "--config", "other.yaml" });
 
-    try testing.expectEqual(@as(u8, 0), program.exit_code);
-    try testing.expect(std.mem.indexOf(u8, scenario.printed(), "No baseline recorded yet") != null);
+    try testing.expectEqualStrings("other.yaml", command.optionValue("config").?);
+    try testing.expectEqualStrings("text", command.optionValue("output").?);
 }

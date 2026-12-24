@@ -252,8 +252,8 @@ pub fn updateJsonFile(
     io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
-    context: anytype,
-    comptime mutate: fn (@TypeOf(context), std.mem.Allocator, Value) std.mem.Allocator.Error!Value,
+    change: anytype,
+    comptime mutate: fn (@TypeOf(change), std.mem.Allocator, Value) std.mem.Allocator.Error!Value,
     stderr: *std.Io.Writer,
 ) !void {
     files.makeParentDir(io, path) catch |err| {
@@ -281,7 +281,7 @@ pub fn updateJsonFile(
     // still gets to say it failed. Under a `defer` it could not: a `defer` runs after the last
     // statement that could report anything.
     //
-    const changed = changeJsonFile(io, allocator, path, context, mutate, stderr);
+    const changed = changeJsonFile(io, allocator, path, change, mutate, stderr);
 
     releaseUpdateLock(io, lock_path) catch |err| {
         //
@@ -310,8 +310,8 @@ fn changeJsonFile(
     io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
-    context: anytype,
-    comptime mutate: fn (@TypeOf(context), std.mem.Allocator, Value) std.mem.Allocator.Error!Value,
+    change: anytype,
+    comptime mutate: fn (@TypeOf(change), std.mem.Allocator, Value) std.mem.Allocator.Error!Value,
     stderr: *std.Io.Writer,
 ) !void {
     const source = try readJsonObject(io, allocator, path);
@@ -331,7 +331,7 @@ fn changeJsonFile(
         return error.Failed;
     }
 
-    writeJsonFile(io, allocator, path, try mutate(context, allocator, source.contentOrNull())) catch |err| {
+    writeJsonFile(io, allocator, path, try mutate(change, allocator, source.contentOrNull())) catch |err| {
         try stderr.print("Failed to write \"{s}\": {s}\n", .{ path, files.describeError(err) });
         return error.Failed;
     };

@@ -3,7 +3,7 @@ const commander = @import("commander.zig");
 const testing = std.testing;
 
 //
-// What the test actions record, so a test can see what reached them.
+// What reached the action of a test parse, read back off the command it ran.
 //
 const Recorder = struct {
     ran: bool = false,
@@ -14,22 +14,46 @@ const Recorder = struct {
 };
 
 //
-// A test action: records what it was given, the way a real one reads its options.
+// A test action: says on the command's error output that it ran.
 //
-fn recordAction(invocation: *commander.Invocation) anyerror!void {
-    const recorder: *Recorder = @constCast(@ptrCast(@alignCast(invocation.context)));
-    recorder.ran = true;
-    recorder.args = invocation.args;
-    recorder.config = invocation.option("config");
-    recorder.output = invocation.option("output");
-    if (recorder.fail) return error.ActionFailed;
-    invocation.exit_code = 0;
+fn recordAction(gpa: std.mem.Allocator, io: std.Io, command: *commander.Command) anyerror!void {
+    _ = gpa;
+    _ = io;
+    try command.output.err.?.writeAll("ran\n");
+}
+
+//
+// A test action that says it ran and then fails.
+//
+fn failAction(gpa: std.mem.Allocator, io: std.Io, command: *commander.Command) anyerror!void {
+    try recordAction(gpa, io, command);
+    return error.ActionFailed;
+}
+
+//
+// The command a parse ran the action of: the only one whose output the parse filled in.
+//
+fn findChosen(command: *commander.Command) ?*commander.Command {
+    if (command.output.err != null) {
+        return command;
+    }
+    for (command.subcommands.items) |sub| {
+        if (findChosen(sub)) |chosen| {
+            return chosen;
+        }
+    }
+    return null;
 }
 
 //
 // Builds a program shaped like the tool's own, for the tests below.
 //
 fn buildTestProgram(allocator: std.mem.Allocator, recorder: *Recorder) !*commander.Command {
+    var run: commander.ActionFn = recordAction;
+    if (recorder.fail) {
+        run = failAction;
+    }
+
     const root = commander.Command.init(allocator, "what-changed");
     _ = root.description("Reports which files have changed.")
         .helpOption("--help", "Print this text.")
@@ -40,7 +64,7 @@ fn buildTestProgram(allocator: std.mem.Allocator, recorder: *Recorder) !*command
     _ = summary.description("Show the changed files grouped under the targets they fall under.")
         .option("--config <path>", "The config file to read.", null)
         .option("--output <format>", "How to render the result: text, json or yaml.", "text")
-        .action(recorder, recordAction);
+        .action(run);
     root.addCommand(summary);
 
     const baseline = commander.Command.init(allocator, "baseline");
@@ -51,18 +75,18 @@ fn buildTestProgram(allocator: std.mem.Allocator, recorder: *Recorder) !*command
         .description("Record what the named targets watch as their baseline.")
         .argument("[target names...]", "The targets to capture.")
         .option("--config <path>", "The config file to read.", null)
-        .action(recorder, recordAction);
+        .action(run);
     root.addCommand(baseline);
 
     const targets = commander.Command.init(allocator, "targets");
     _ = targets.description("Print the affected target names.")
         .option("--output <format>", "How to render the result.", "text")
-        .action(recorder, recordAction);
+        .action(run);
     _ = targets.enablePositionalOptions();
     _ = targets.command("list")
         .description("Print every target that can run on this platform.")
         .option("--output <format>", "How to render the result.", "text")
-        .action(recorder, recordAction);
+        .action(run);
     root.addCommand(targets);
 
     return root;
@@ -73,11 +97,19 @@ fn buildTestProgram(allocator: std.mem.Allocator, recorder: *Recorder) !*command
 //
 fn runLine(allocator: std.mem.Allocator, recorder: *Recorder, argv: []const []const u8, captured: *std.Io.Writer.Allocating) !commander.Program {
     const root = try buildTestProgram(allocator, recorder);
-    var runner = commander.Program{ .out = &captured.writer };
-    commander.parse(&runner, root, argv) catch |err| switch (err) {
+    var action_output = std.Io.Writer.Allocating.init(allocator);
+    var runner = commander.Program{ .out = &captured.writer, .err = &action_output.writer };
+    commander.parse(allocator, testing.io, &runner, root, argv) catch |err| switch (err) {
         error.Displayed, error.Refused => {},
         else => return err,
     };
+
+    recorder.ran = std.mem.eql(u8, action_output.written(), "ran\n");
+    if (findChosen(root)) |chosen| {
+        recorder.args = chosen.processed_args;
+        recorder.config = chosen.optionValue("config");
+        recorder.output = chosen.optionValue("output");
+    }
     return runner;
 }
 
@@ -155,7 +187,7 @@ test "an action runs and reads the options it was given" {
 
     try testing.expect(recorder.ran);
     try testing.expectEqualStrings("custom.yaml", recorder.config.?);
-    try testing.expectEqual(@as(u8, 0), runner.exit_code);
+    try testing.expect(runner.message == null);
 }
 
 test "an option with a default arrives even when the command line is silent" {
@@ -378,11 +410,47 @@ test "an action that fails makes the parse a refusal" {
     const allocator = arena.allocator();
 
     var recorder = Recorder{ .fail = true };
+    const root = try buildTestProgram(allocator, &recorder);
     var captured = std.Io.Writer.Allocating.init(allocator);
-    const runner = try runLine(allocator, &recorder, &.{"summary"}, &captured);
+    var action_output = std.Io.Writer.Allocating.init(allocator);
+    var runner = commander.Program{ .out = &captured.writer, .err = &action_output.writer };
 
-    try testing.expect(recorder.ran);
-    try testing.expectEqual(@as(u8, 1), runner.exit_code);
+    try testing.expectError(error.Refused, commander.parse(allocator, testing.io, &runner, root, &.{"summary"}));
+    try testing.expectEqualStrings("ran\n", action_output.written());
+
+    //
+    // The action printed its own message, so the parse has none to add.
+    //
+    try testing.expect(runner.message == null);
+}
+
+//
+// A test action whose output cannot be written.
+//
+fn unwritableAction(gpa: std.mem.Allocator, io: std.Io, command: *commander.Command) anyerror!void {
+    _ = gpa;
+    _ = io;
+    _ = command;
+    return error.WriteFailed;
+}
+
+test "an action that cannot write its output says so rather than being a refusal" {
+    var root: commander.Command = .{
+        .allocator = testing.allocator,
+        .command_name = "version",
+        .action_fn = unwritableAction,
+    };
+
+    var captured: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer captured.deinit();
+
+    var action_output: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer action_output.deinit();
+
+    var runner = commander.Program{ .out = &captured.writer, .err = &action_output.writer };
+
+    try testing.expectError(error.WriteFailed, commander.parse(testing.allocator, testing.io, &runner, &root, &.{}));
+    try testing.expect(runner.message == null);
 }
 
 test "renderHelp lays the program out in commander's shape" {

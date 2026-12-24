@@ -2,42 +2,48 @@
 // The `summary` command: the changed files grouped under the targets they fall under.
 //
 
+const std = @import("std");
 const wc = @import("what-changed");
+const main = @import("../main.zig");
 
 const commander = wc.commander;
 
 const Command = commander.Command;
-const Context = wc.run.Context;
 const ReportOptions = wc.run.ReportOptions;
 
 //
 // Prints each target with the changed files under it, then any changed file no target watches.
 //
-pub fn summaryCommand(context: *const Context, options: ReportOptions) !u8 {
-    return wc.run.compareFileTree(context, .{ .options = options, .mode = .summary });
+pub fn summaryCommand(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map, cwd: []const u8, file_lister: *const wc.list_files.FileLister, platform: []const u8, stdout: *std.Io.Writer, stderr: *std.Io.Writer, options: ReportOptions) !void {
+    return wc.run.compareFileTree(allocator, io, environ, cwd, file_lister, platform, stdout, stderr, .{ .options = options, .mode = .summary });
 }
 
 //
 // Builds the `summary` command.
 //
-pub fn buildSummaryCommand(context: *const Context) *Command {
-    return Command.init(context.allocator, "summary")
+pub fn buildSummaryCommand(allocator: std.mem.Allocator) *Command {
+    return Command.init(allocator, "summary")
         .description("Show the changed files grouped under the targets they fall under.")
         .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
         .option("--output <format>", "How to render the result: text, json or yaml.", "text")
-        .action(context, action);
+        .action(action);
 }
 
 //
 // The action, which reads its options and hands them on.
 //
-// A Zig function pointer captures nothing, so the context arrives through the invocation instead.
+// It reads the working directory and the platform itself, and its options and writers from the
+// command.
 //
-fn action(invocation: *commander.Invocation) anyerror!void {
-    const context: *const Context = @ptrCast(@alignCast(invocation.context));
-    invocation.exit_code = try summaryCommand(context, .{
-        .config = invocation.option("config"),
-        .output = invocation.option("output"),
+fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+    const stderr = command.output.err.?;
+
+    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+    defer gpa.free(cwd);
+
+    try summaryCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, main.platformName(), command.output.out.?, stderr, .{
+        .config = command.optionValue("config"),
+        .output = command.optionValue("output"),
     });
 }
 

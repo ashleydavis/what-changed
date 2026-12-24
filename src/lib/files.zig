@@ -35,6 +35,22 @@ pub fn readFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]u
 }
 
 //
+// Reads the directory the process was started in, saying so on `stderr` when it cannot.
+//
+// Returns memory the caller owns. It is NUL-terminated because that is what
+// `std.process.currentPathAlloc` allocates, and freeing it needs the same length.
+//
+pub fn readWorkingDirectory(io: std.Io, allocator: std.mem.Allocator, stderr: *std.Io.Writer) ![:0]u8 {
+    return std.process.currentPathAlloc(io, allocator) catch |err| {
+        if (err == error.OutOfMemory) {
+            return error.OutOfMemory;
+        }
+        try stderr.print("Failed to read the working directory: {s}\n", .{describeError(err)});
+        return error.Failed;
+    };
+}
+
+//
 // True when a file can be opened for reading.
 //
 // Used to pick a config file out of the candidate names. Opening rather than stat-ing matches what

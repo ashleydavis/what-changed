@@ -1,9 +1,9 @@
+const std = @import("std");
 const wc = @import("what-changed");
 
 const commander = wc.commander;
 
 const Command = commander.Command;
-const Context = wc.run.Context;
 const ReportOptions = wc.run.ReportOptions;
 
 //
@@ -18,26 +18,25 @@ const ReportOptions = wc.run.ReportOptions;
 //
 // Resolves the cache directory the config points at.
 //
-pub fn resolveCacheDir(context: *const Context, options: ReportOptions) ![]const u8 {
-    const config_path = try wc.config.resolveConfigPath(context.io, context.allocator, options.config, context.cwd, context.stderr);
+pub fn resolveCacheDir(allocator: std.mem.Allocator, io: std.Io, cwd: []const u8, stderr: *std.Io.Writer, options: ReportOptions) ![]const u8 {
+    const config_path = try wc.config.resolveConfigPath(io, allocator, options.config, cwd, stderr);
     const root_dir = wc.files.dirName(config_path);
-    const config = try wc.config.loadConfig(context.io, context.allocator, config_path, context.stderr);
-    return wc.files.resolvePath(context.allocator, root_dir, config.cache_dir);
+    const config = try wc.config.loadConfig(io, allocator, config_path, stderr);
+    return wc.files.resolvePath(allocator, root_dir, config.cache_dir);
 }
 
 //
 // Empties the file hash cache, so the next report rehashes every file.
 //
-pub fn cacheResetCommand(context: *const Context, options: ReportOptions) !u8 {
-    const cache_dir = try resolveCacheDir(context, options);
+pub fn cacheResetCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []const u8, stdout: *std.Io.Writer, stderr: *std.Io.Writer, options: ReportOptions) !void {
+    const cache_dir = try resolveCacheDir(allocator, io, cwd, stderr, options);
 
-    wc.cache_store.cacheReset(context.io, context.allocator, cache_dir) catch |err| {
-        try context.stderr.print("Failed to reset the cache in \"{s}\": {s}\n", .{ cache_dir, wc.files.describeError(err) });
+    wc.cache_store.cacheReset(io, allocator, cache_dir) catch |err| {
+        try stderr.print("Failed to reset the cache in \"{s}\": {s}\n", .{ cache_dir, wc.files.describeError(err) });
         return error.Failed;
     };
 
-    try context.stdout.print("Cache reset. The next report will rehash every file. The baseline is untouched.\n", .{});
-    return 0;
+    try stdout.print("Cache reset. The next report will rehash every file. The baseline is untouched.\n", .{});
 }
 
 //
@@ -46,78 +45,87 @@ pub fn cacheResetCommand(context: *const Context, options: ReportOptions) !u8 {
 // This is only ever a speed-up. It records no baseline and changes nothing about what a later report
 // will say has changed.
 //
-pub fn cacheCaptureCommand(context: *const Context, options: ReportOptions) !u8 {
-    return wc.run.runCacheCapture(context, options);
+pub fn cacheCaptureCommand(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map, cwd: []const u8, file_lister: *const wc.list_files.FileLister, stdout: *std.Io.Writer, stderr: *std.Io.Writer, options: ReportOptions) !void {
+    return wc.run.runCacheCapture(allocator, io, environ, cwd, file_lister, stdout, stderr, options);
 }
 
 //
 // Says where the cache is kept and how much is in it.
 //
-pub fn cacheShowCommand(context: *const Context, options: ReportOptions) !u8 {
-    const allocator = context.allocator;
-
-    const cache_dir = try resolveCacheDir(context, options);
-    var cache = try wc.cache_store.loadCache(context.io, allocator, cache_dir);
+pub fn cacheShowCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []const u8, stdout: *std.Io.Writer, stderr: *std.Io.Writer, options: ReportOptions) !void {
+    const cache_dir = try resolveCacheDir(allocator, io, cwd, stderr, options);
+    var cache = try wc.cache_store.loadCache(io, allocator, cache_dir);
     const entry_count = cache.file_hashes.count();
-    const format = try wc.output.parseOutputFormat(options.output, context.stderr);
+    const format = try wc.output.parseOutputFormat(options.output, stderr);
 
     if (format != .text) {
         var object: wc.value.Object = .empty;
         try object.put(allocator, "cacheDir", wc.value.str(cache_dir));
         try object.put(allocator, "entryCount", wc.value.int(@intCast(entry_count)));
-        try wc.output.printStructured(allocator, context.stdout, .{ .object = object }, format);
-        return 0;
+        try wc.output.printStructured(allocator, stdout, .{ .object = object }, format);
+        return;
     }
 
-    try context.stdout.print("Cache directory: {s}\n", .{cache_dir});
-    try context.stdout.print("{d} file hash(es) cached.\n", .{entry_count});
-    try context.stdout.writeAll("\n");
-    try context.stdout.print("This is a file hash cache only. Resetting it changes nothing about what is reported.\n", .{});
-    return 0;
+    try stdout.print("Cache directory: {s}\n", .{cache_dir});
+    try stdout.print("{d} file hash(es) cached.\n", .{entry_count});
+    try stdout.writeAll("\n");
+    try stdout.print("This is a file hash cache only. Resetting it changes nothing about what is reported.\n", .{});
 }
 
 //
 // Builds the `cache` command.
 //
-pub fn cacheCommand(context: *const Context) *Command {
-    const cmd = Command.init(context.allocator, "cache")
+pub fn cacheCommand(allocator: std.mem.Allocator) *Command {
+    const cmd = Command.init(allocator, "cache")
         .description("Manage the file hash cache. Nothing in it affects what is reported.");
 
     _ = cmd.command("capture")
         .alias("update")
         .description("Refresh the cached hashes for the current tree, so the next report is fast.")
         .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
-        .action(context, captureAction);
+        .action(captureAction);
 
     _ = cmd.command("reset")
         .description("Empty the cache, so the next report rehashes every file. The baseline is untouched.")
         .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
-        .action(context, resetAction);
+        .action(resetAction);
 
     _ = cmd.command("show")
         .description("Show where the cache is kept and how much is in it.")
         .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
         .option("--output <format>", "How to render the result: text, json or yaml.", "text")
-        .action(context, showAction);
+        .action(showAction);
 
     return cmd;
 }
 
-fn captureAction(invocation: *commander.Invocation) anyerror!void {
-    const context: *const Context = @ptrCast(@alignCast(invocation.context));
-    invocation.exit_code = try cacheCaptureCommand(context, .{ .config = invocation.option("config") });
+fn captureAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+    const stderr = command.output.err.?;
+
+    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+    defer gpa.free(cwd);
+
+    try cacheCaptureCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, command.output.out.?, stderr, .{ .config = command.optionValue("config") });
 }
 
-fn resetAction(invocation: *commander.Invocation) anyerror!void {
-    const context: *const Context = @ptrCast(@alignCast(invocation.context));
-    invocation.exit_code = try cacheResetCommand(context, .{ .config = invocation.option("config") });
+fn resetAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+    const stderr = command.output.err.?;
+
+    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+    defer gpa.free(cwd);
+
+    try cacheResetCommand(gpa, io, cwd, command.output.out.?, stderr, .{ .config = command.optionValue("config") });
 }
 
-fn showAction(invocation: *commander.Invocation) anyerror!void {
-    const context: *const Context = @ptrCast(@alignCast(invocation.context));
-    invocation.exit_code = try cacheShowCommand(context, .{
-        .config = invocation.option("config"),
-        .output = invocation.option("output"),
+fn showAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+    const stderr = command.output.err.?;
+
+    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+    defer gpa.free(cwd);
+
+    try cacheShowCommand(gpa, io, cwd, command.output.out.?, stderr, .{
+        .config = command.optionValue("config"),
+        .output = command.optionValue("output"),
     });
 }
 

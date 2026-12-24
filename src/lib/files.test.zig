@@ -314,3 +314,37 @@ pub fn create_and_destroy(gpa: std.mem.Allocator, io: std.Io) !void {
 test "TemporaryDir create frees its path when an allocation fails" {
     try testing.checkAllAllocationFailures(testing.allocator, create_and_destroy, .{testing.io});
 }
+
+test "readWorkingDirectory reads the directory the process was started in" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    const expected = try std.process.currentPathAlloc(testing.io, testing.allocator);
+    defer testing.allocator.free(expected);
+
+    const cwd = try files.readWorkingDirectory(testing.io, testing.allocator, &errors.writer);
+    defer testing.allocator.free(cwd);
+
+    try testing.expectEqualStrings(expected, cwd);
+    try testing.expect(files.isAbsolutePath(cwd));
+    try testing.expectEqualStrings("", errors.written());
+}
+
+//
+// Reads the working directory and frees it, for the allocation failure test below.
+//
+fn readWorkingDirectoryAndFree(allocator: std.mem.Allocator) !void {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    const cwd = try files.readWorkingDirectory(testing.io, allocator, &errors.writer);
+    allocator.free(cwd);
+}
+
+test "readWorkingDirectory passes on running out of memory and leaks nothing" {
+    //
+    // Any error other than running out of memory fails this, so it also shows that running out of
+    // memory is passed on as it is, not reported as a directory that could not be read.
+    //
+    try testing.checkAllAllocationFailures(testing.allocator, readWorkingDirectoryAndFree, .{});
+}

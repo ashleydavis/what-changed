@@ -4,7 +4,6 @@ const wc = @import("what-changed");
 const commander = wc.commander;
 
 const Command = commander.Command;
-const Context = wc.run.Context;
 
 //
 // The `version` command: which build this is.
@@ -17,10 +16,8 @@ const Context = wc.run.Context;
 // A build from source reports "dev" for all of it, which is the answer that is actually true: there
 // is no tag or commit that produced it.
 //
-pub fn versionCommand(context: *const Context, output: ?[]const u8) !u8 {
-    const allocator = context.allocator;
-
-    const format = try wc.output.parseOutputFormat(output, context.stderr);
+pub fn versionCommand(allocator: std.mem.Allocator, stdout: *std.Io.Writer, stderr: *std.Io.Writer, output: ?[]const u8) !void {
+    const format = try wc.output.parseOutputFormat(output, stderr);
     const is_built = !std.mem.eql(u8, wc.version.build_metadata.commit_hash, "dev");
 
     if (format != .text) {
@@ -29,41 +26,39 @@ pub fn versionCommand(context: *const Context, output: ?[]const u8) !u8 {
         try object.put(allocator, "commitHash", wc.value.str(wc.version.build_metadata.commit_hash));
         try object.put(allocator, "buildDate", wc.value.str(wc.version.build_metadata.build_date));
         try object.put(allocator, "isPreRelease", wc.value.boolean(wc.version.build_metadata.is_pre_release));
-        try wc.output.printStructured(allocator, context.stdout, .{ .object = object }, format);
-        return 0;
+        try wc.output.printStructured(allocator, stdout, .{ .object = object }, format);
+        return;
     }
 
-    try context.stdout.print("what-changed {s}\n", .{wc.version.version});
+    try stdout.print("what-changed {s}\n", .{wc.version.version});
 
     if (is_built) {
         const commit = wc.version.build_metadata.commit_hash;
-        try context.stdout.print("Commit: {s}\n", .{commit[0..@min(8, commit.len)]});
+        try stdout.print("Commit: {s}\n", .{commit[0..@min(8, commit.len)]});
         if (!std.mem.eql(u8, wc.version.build_metadata.build_date, "development")) {
-            try context.stdout.print("Built: {s}\n", .{wc.version.build_metadata.build_date});
+            try stdout.print("Built: {s}\n", .{wc.version.build_metadata.build_date});
         }
         if (wc.version.build_metadata.is_pre_release) {
-            try context.stdout.print("Type: pre-release build\n", .{});
+            try stdout.print("Type: pre-release build\n", .{});
         }
     } else {
-        try context.stdout.print("Built from source, not from a release.\n", .{});
+        try stdout.print("Built from source, not from a release.\n", .{});
     }
-
-    return 0;
 }
 
 //
 // Builds the `version` command.
 //
-pub fn buildVersionCommand(context: *const Context) *Command {
-    return Command.init(context.allocator, "version")
+pub fn buildVersionCommand(allocator: std.mem.Allocator) *Command {
+    return Command.init(allocator, "version")
         .description("Print the version and which build this is.")
         .option("--output <format>", "How to render the result: text, json or yaml.", "text")
-        .action(context, action);
+        .action(action);
 }
 
-fn action(invocation: *commander.Invocation) anyerror!void {
-    const context: *const Context = @ptrCast(@alignCast(invocation.context));
-    invocation.exit_code = try versionCommand(context, invocation.option("output"));
+fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+    _ = io;
+    try versionCommand(gpa, command.output.out.?, command.output.err.?, command.optionValue("output"));
 }
 
 test {

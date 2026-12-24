@@ -9,8 +9,7 @@ test "versionCommand names the tool and its version" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    try testing.expectEqual(@as(u8, 0), try version.versionCommand(&context, null));
+    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, null);
 
     //
     // Which version, not what it is: the release workflow rewrites the value, so asserting it would
@@ -24,8 +23,7 @@ test "versionCommand says a working copy is not a release" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    _ = try version.versionCommand(&context, null);
+    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, null);
 
     //
     // True of a build from source, which is what this test runs as. A release build says which
@@ -42,8 +40,7 @@ test "versionCommand renders every field as json" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    _ = try version.versionCommand(&context, "json");
+    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, "json");
 
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"version\"") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"commitHash\"") != null);
@@ -55,8 +52,7 @@ test "versionCommand renders yaml too" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    _ = try version.versionCommand(&context, "yaml");
+    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, "yaml");
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "version:") != null);
 
     //
@@ -70,8 +66,7 @@ test "versionCommand refuses an unknown format" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    try testing.expectError(error.Failed, version.versionCommand(&context, "xml"));
+    try testing.expectError(error.Failed, version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, "xml"));
     try testing.expect(std.mem.indexOf(u8, scenario.errors.written(), "Unknown --output format") != null);
 }
 
@@ -79,8 +74,7 @@ test "buildVersionCommand declares only --output" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    const command = version.buildVersionCommand(&context);
+    const command = version.buildVersionCommand(scenario.allocator());
 
     try testing.expectEqualStrings("version", command.command_name);
     try testing.expect(command.findOption("--output") != null);
@@ -91,12 +85,10 @@ test "the version command runs through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    const command = version.buildVersionCommand(&context);
+    const command = version.buildVersionCommand(scenario.allocator());
 
-    var captured = std.Io.Writer.Allocating.init(scenario.allocator());
-    var program = commander.Program{ .out = &captured.writer };
-    try commander.parse(&program, command, &.{ "--output", "json" });
+    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
+    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "--output", "json" });
 
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"commitHash\"") != null);
 }

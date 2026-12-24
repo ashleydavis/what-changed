@@ -17,9 +17,9 @@ const std = @import("std");
 // asserts on both.
 //
 // The one thing commander does that cannot be copied is the closure: its actions capture whatever
-// the surrounding function had, and a Zig function pointer captures nothing. So an action takes a
-// context pointer that was handed to `.action` alongside it, which is the same information arriving
-// by a different route.
+// the surrounding function had, and a Zig function pointer captures nothing. So an action is handed
+// the allocator, the io and the command it belongs to, and reads its options, its arguments and its
+// writers off that command.
 //
 
 //
@@ -55,6 +55,12 @@ pub const Error = error{
     // argument too many. Commander's `commander.unknownOption` and friends, all of which exit 1.
     //
     Refused,
+
+    //
+    // The chosen action could not write its output. Kept apart from a refusal because nothing has
+    // been printed to say what went wrong, so the CLI has to.
+    //
+    WriteFailed,
 } || std.mem.Allocator.Error;
 
 //
@@ -106,44 +112,24 @@ pub const Argument = struct {
 };
 
 //
-// The values an action reads: the options it was given, and the positional arguments.
+// Where a command's action prints. `parse` fills it in for the command it runs.
 //
-// This is what an action is handed: the positional arguments it was called with, and every option
-// that was given or has a default.
-//
-pub const Invocation = struct {
+pub const OutputConfiguration = struct {
     //
-    // Whatever `.action` was given alongside the function, cast back by the action itself.
+    // Where the action's output goes.
     //
-    context: *const anyopaque,
+    out: ?*std.Io.Writer = null,
 
     //
-    // The positional arguments, in order.
+    // Where the action's message goes when it fails.
     //
-    args: []const []const u8,
-
-    //
-    // The options that were given, plus any that have a default.
-    //
-    values: std.StringArrayHashMapUnmanaged([]const u8),
-
-    //
-    // What the process should exit with. An action sets it, and `parse` hands it back to `main`.
-    //
-    exit_code: u8 = 0,
-
-    //
-    // The value of an option, or null when it was not given and has no default.
-    //
-    pub fn option(self: *const Invocation, name: []const u8) ?[]const u8 {
-        return self.values.get(name);
-    }
+    err: ?*std.Io.Writer = null,
 };
 
 //
-// What an action is: a function, and the context it was registered with.
+// What an action is: a function handed the allocator, the io and the command that was chosen.
 //
-pub const ActionFn = *const fn (invocation: *Invocation) anyerror!void;
+pub const ActionFn = *const fn (gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void;
 
 //
 // One command, and everything it was defined with.
@@ -189,9 +175,19 @@ pub const Command = struct {
     action_fn: ?ActionFn = null,
 
     //
-    // The context handed to the action.
+    // The positional arguments it was called with, in order. Filled in by `parse`.
     //
-    action_context: ?*const anyopaque = null,
+    processed_args: []const []const u8 = &.{},
+
+    //
+    // The options it was given, plus any that have a default. Filled in by `parse`.
+    //
+    option_values: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
+
+    //
+    // Where its action prints. Filled in by `parse`.
+    //
+    output: OutputConfiguration = .{},
 
     //
     // Extra text printed after the help, such as the examples under the program's own usage.
@@ -285,12 +281,18 @@ pub const Command = struct {
     }
 
     //
-    // Sets what runs when this command is chosen, and the context it runs with.
+    // Sets what runs when this command is chosen.
     //
-    pub fn action(self: *Command, context: *const anyopaque, run: ActionFn) *Command {
-        self.action_context = context;
+    pub fn action(self: *Command, run: ActionFn) *Command {
         self.action_fn = run;
         return self;
+    }
+
+    //
+    // The value of an option, or null when it was not given and has no default.
+    //
+    pub fn optionValue(self: *const Command, option_name: []const u8) ?[]const u8 {
+        return self.option_values.get(option_name);
     }
 
     //
@@ -460,20 +462,20 @@ pub fn isVariadic(spec: []const u8) bool {
 //
 pub const Program = struct {
     //
-    // Where help and version output goes.
+    // Where help and version output goes, and where the chosen action prints.
     //
     out: *std.Io.Writer,
+
+    //
+    // Where the chosen action's message goes when it fails.
+    //
+    err: *std.Io.Writer,
 
     //
     // Where the message goes when the command line is refused. Filled in by the parse; the CLI
     // prints it.
     //
     message: ?[]const u8 = null,
-
-    //
-    // What the chosen action set as the exit code.
-    //
-    exit_code: u8 = 0,
 
     //
     // Records why the command line was refused, in commander's wording.
@@ -490,9 +492,7 @@ pub const Program = struct {
 // `argv` is the arguments after the program's own name, which is what commander is handed once it
 // has stripped the node executable and the script.
 //
-pub fn parse(runner: *Program, root: *Command, argv: []const []const u8) Error!void {
-    const allocator = root.allocator;
-
+pub fn parse(allocator: std.mem.Allocator, io: std.Io, runner: *Program, root: *Command, argv: []const []const u8) Error!void {
     var current = root;
     var at: usize = 0;
 
@@ -593,25 +593,21 @@ pub fn parse(runner: *Program, root: *Command, argv: []const []const u8) Error!v
         return error.Displayed;
     };
 
-    var invocation = Invocation{
-        .context = current.action_context.?,
-        .args = positionals.items,
-        .values = values,
-    };
+    current.processed_args = positionals.items;
+    current.option_values = values;
+    current.output = .{ .out = runner.out, .err = runner.err };
 
-    run(&invocation) catch |err| switch (err) {
+    run(allocator, io, current) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
+        error.WriteFailed => return error.WriteFailed,
         else => {
             //
-            // An action that failed has already put its message where the CLI will find it. What
-            // reaches here is only the fact that it failed.
+            // An action that failed has already printed its message. What reaches here is only the
+            // fact that it failed.
             //
-            runner.exit_code = 1;
             return error.Refused;
         },
     };
-
-    runner.exit_code = invocation.exit_code;
 }
 
 //

@@ -154,8 +154,7 @@ test "initCommand writes both files and names them" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    try testing.expectEqual(@as(u8, 0), try init.initCommand(&context));
+    try init.initCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer);
 
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "what-changed.yaml") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), ".gitignore") != null);
@@ -170,13 +169,11 @@ test "initCommand succeeds on a project that is already set up" {
     try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: tuned\n    paths:\n      - lib\n");
     try scenario.write(testing.io, ".gitignore", ".what-changed/\n");
 
-    const context = scenario.context(testing.io);
-
     //
     // Not a failure: finding the project already set up is a successful answer to "set this project
     // up", and a build script that runs init before anything else must not fail on the second run.
     //
-    try testing.expectEqual(@as(u8, 0), try init.initCommand(&context));
+    try init.initCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "already has a what-changed config") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "already ignores") != null);
 }
@@ -185,14 +182,13 @@ test "initCommand run twice leaves both files as the first run wrote them" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    _ = try init.initCommand(&context);
+    try init.initCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer);
 
     const config_after_first = try scenario.temporary.read(testing.io, scenario.allocator(), "what-changed.yaml");
     const gitignore_after_first = try scenario.temporary.read(testing.io, scenario.allocator(), ".gitignore");
 
     scenario.clear();
-    _ = try init.initCommand(&context);
+    try init.initCommand(scenario.allocator(), testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer);
 
     try testing.expectEqualStrings(config_after_first, try scenario.temporary.read(testing.io, scenario.allocator(), "what-changed.yaml"));
     try testing.expectEqualStrings(gitignore_after_first, try scenario.temporary.read(testing.io, scenario.allocator(), ".gitignore"));

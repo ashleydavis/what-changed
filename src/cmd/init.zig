@@ -4,7 +4,6 @@ const wc = @import("what-changed");
 const commander = wc.commander;
 
 const Command = commander.Command;
-const Context = wc.run.Context;
 
 //
 // The `init` command: set a project up in one step.
@@ -182,21 +181,21 @@ fn writeGitignore(io: std.Io, allocator: std.mem.Allocator, gitignore_path: []co
 //
 // Sets the project up: a config to edit, and `.what-changed/` ignored.
 //
-// Returns 0 even when both were already there. Finding the project already set up is a successful
+// Succeeds even when both were already there. Finding the project already set up is a successful
 // answer to "set this project up", and a build script that runs `init` before anything else should
 // not fail on the second run.
 //
-pub fn initCommand(context: *const Context) !u8 {
-    const config_step = try writeStarterConfig(context.io, context.allocator, context.cwd, context.stderr);
+pub fn initCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []const u8, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !void {
+    const config_step = try writeStarterConfig(io, allocator, cwd, stderr);
     switch (config_step) {
-        .created => try context.stdout.print("Wrote {s}.\n", .{STARTER_CONFIG_NAME}),
-        .already_present => try context.stdout.print("This project already has a what-changed config, so none was written.\n", .{}),
+        .created => try stdout.print("Wrote {s}.\n", .{STARTER_CONFIG_NAME}),
+        .already_present => try stdout.print("This project already has a what-changed config, so none was written.\n", .{}),
     }
 
-    const gitignore_step = try addGitignoreEntry(context.io, context.allocator, context.cwd, context.stderr);
+    const gitignore_step = try addGitignoreEntry(io, allocator, cwd, stderr);
     switch (gitignore_step) {
-        .created => try context.stdout.print("Added {s} to {s}.\n", .{ GITIGNORE_ENTRY, GITIGNORE_NAME }),
-        .already_present => try context.stdout.print("{s} already ignores {s}, so it was left alone.\n", .{ GITIGNORE_NAME, GITIGNORE_ENTRY }),
+        .created => try stdout.print("Added {s} to {s}.\n", .{ GITIGNORE_ENTRY, GITIGNORE_NAME }),
+        .already_present => try stdout.print("{s} already ignores {s}, so it was left alone.\n", .{ GITIGNORE_NAME, GITIGNORE_ENTRY }),
     }
 
     //
@@ -204,10 +203,8 @@ pub fn initCommand(context: *const Context) !u8 {
     // config. A project that already had one has targets of its own and nothing to edit.
     //
     if (config_step == .created) {
-        try context.stdout.print("Edit the targets in {s}, then run: what-changed summary\n", .{STARTER_CONFIG_NAME});
+        try stdout.print("Edit the targets in {s}, then run: what-changed summary\n", .{STARTER_CONFIG_NAME});
     }
-
-    return 0;
 }
 
 //
@@ -218,15 +215,19 @@ pub fn initCommand(context: *const Context) !u8 {
 // notice. No --output either, for the same reason `baseline capture` has none: this is an action,
 // not a question with an answer to render.
 //
-pub fn buildInitCommand(context: *const Context) *Command {
-    return Command.init(context.allocator, "init")
+pub fn buildInitCommand(allocator: std.mem.Allocator) *Command {
+    return Command.init(allocator, "init")
         .description("Write a starter config and add .what-changed/ to .gitignore. Neither is overwritten.")
-        .action(context, action);
+        .action(action);
 }
 
-fn action(invocation: *commander.Invocation) anyerror!void {
-    const context: *const Context = @ptrCast(@alignCast(invocation.context));
-    invocation.exit_code = try initCommand(context);
+fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+    const stderr = command.output.err.?;
+
+    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+    defer gpa.free(cwd);
+
+    try initCommand(gpa, io, cwd, command.output.out.?, stderr);
 }
 
 test {

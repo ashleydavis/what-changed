@@ -22,7 +22,7 @@ test "project writes the config and the files, and the lister reports them" {
 
     var errors: std.Io.Writer.Allocating = .init(testing.allocator);
     defer errors.deinit();
-    const listed = try harness.listFromScenario(&scenario.file_lister, testing.io, &scenario.environ, scenario.allocator(), scenario.temporary.path, &errors.writer);
+    const listed = try harness.listFromScenario(&scenario.file_lister, testing.io, null, scenario.allocator(), scenario.temporary.path, &errors.writer);
     try testing.expectEqual(@as(usize, 2), listed.len);
     try testing.expectEqualStrings("src/a.ts", listed[0]);
 }
@@ -38,12 +38,13 @@ test "clear forgets what was printed" {
     try testing.expectEqualStrings("", scenario.printed());
 }
 
-test "the context points at the throwaway project" {
+test "doNothing runs without printing anything" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const context = scenario.context(testing.io);
-    try testing.expectEqualStrings(scenario.temporary.path, context.cwd);
-    try testing.expectEqualStrings("linux", context.platform);
-    try testing.expectEqualStrings("darwin", scenario.contextOn(testing.io, "darwin").platform);
+    const command = wc.commander.Command.init(scenario.allocator(), "summary");
+    try harness.doNothing(scenario.allocator(), testing.io, command);
+
+    try testing.expectEqualStrings("", scenario.printed());
+    try testing.expectEqualStrings("", scenario.errors.written());
 }

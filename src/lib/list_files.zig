@@ -27,7 +27,7 @@ pub const FileLister = struct {
     //
     // Lists the files. It is handed the lister it belongs to, so it can read `files`.
     //
-    list: *const fn (lister: *const FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) error{ Failed, OutOfMemory, WriteFailed }![][]const u8,
+    list: *const fn (lister: *const FileLister, io: std.Io, environ: ?*const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) error{ Failed, OutOfMemory, WriteFailed }![][]const u8,
 };
 
 //
@@ -36,10 +36,15 @@ pub const FileLister = struct {
 // .gitignore semantics without hand-writing an ignore matcher, at the cost of requiring the project
 // to be a git repository.
 //
-pub fn listRepoFiles(lister: *const FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+pub fn listRepoFiles(lister: *const FileLister, io: std.Io, environ: ?*const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     _ = lister;
     return parseGitFileList(allocator, try runGitLsFiles(io, environ, allocator, root_dir, stderr));
 }
+
+//
+// The lister the CLI's commands use: it asks git.
+//
+pub const repo_file_lister: FileLister = .{ .list = listRepoFiles };
 
 //
 // True when a path's extension is one the config says to leave out. Compared case-insensitively, so
@@ -103,13 +108,12 @@ pub fn parseGitFileList(allocator: std.mem.Allocator, stdout: []const u8) std.me
 // Kept apart from listRepoFiles so the spawn (its output, a non-zero exit, and a missing git binary)
 // can be exercised on its own.
 //
-// The environment is a parameter rather than inherited from the process. `GIT_DIR`, `GIT_WORK_TREE`
-// and `GIT_CONFIG_GLOBAL` all change which files git reports, so a run whose environment came from
-// nowhere in particular can report on a different tree than the one it was pointed at, with nothing
-// in the signature saying it could. `std.process.run` inherits the parent's environment when this is
-// left unset, which is the behaviour being removed.
+// The environment is a parameter. `GIT_DIR`, `GIT_WORK_TREE` and `GIT_CONFIG_GLOBAL` all change which
+// files git reports, so a test passes an environment of its own rather than having the file list
+// depend on whatever the test runner was started with. Null means git inherits the process's
+// environment, which is what the CLI wants: the user's own settings.
 //
-pub fn runGitLsFiles(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![]const u8 {
+pub fn runGitLsFiles(io: std.Io, environ: ?*const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![]const u8 {
     const result = std.process.run(allocator, io, .{
         .argv = &.{ "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard" },
         .cwd = .{ .path = root_dir },
