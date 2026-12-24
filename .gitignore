@@ -4,3 +4,4 @@ bin/
 .what-changed/
 .claude/worktrees/
 tmp/
+zig-pkg/

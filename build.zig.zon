@@ -27,4 +27,13 @@
         "LICENSE",
         "what-changed.yaml",
     },
+
+    // Reading YAML config files: libyaml, the YAML project's C library, compiled from source by
+    // build.zig.
+    .dependencies = .{
+        .libyaml = .{
+            .url = "https://github.com/yaml/libyaml/archive/refs/tags/0.2.7.tar.gz",
+            .hash = "N-V-__8AAHO8CgBW61ftz84glMw2GE18BZFmg1zAc3sq8K25",
+        },
+    },
 }

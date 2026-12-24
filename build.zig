@@ -29,6 +29,13 @@ pub fn build(b: *std.Build) void {
     });
 
     //
+    // libyaml, the C library that reads the YAML config files, compiled from source into each
+    // build of the library.
+    //
+    const libyaml_dep = b.dependency("libyaml", .{});
+    add_libyaml(b, lib_mod, libyaml_dep, target, optimize);
+
+    //
     // The CLI itself: argument parsing and the wiring from the real process into the library.
     //
     const exe_mod = b.createModule(.{
@@ -83,11 +90,13 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseFast,
     });
-    release_mod.addImport("what-changed", b.addModule("what-changed-release", .{
+    const release_lib_mod = b.addModule("what-changed-release", .{
         .root_source_file = b.path("src/lib/lib.zig"),
         .target = target,
         .optimize = .ReleaseFast,
-    }));
+    });
+    add_libyaml(b, release_lib_mod, libyaml_dep, target, .ReleaseFast);
+    release_mod.addImport("what-changed", release_lib_mod);
 
     const release_exe = b.addExecutable(.{
         .name = "what-changed",
@@ -115,11 +124,13 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseFast,
     });
-    perf_mod.addImport("what-changed", b.addModule("what-changed-perf", .{
+    const perf_lib_mod = b.addModule("what-changed-perf", .{
         .root_source_file = b.path("src/lib/lib.zig"),
         .target = target,
         .optimize = .ReleaseFast,
-    }));
+    });
+    add_libyaml(b, perf_lib_mod, libyaml_dep, target, .ReleaseFast);
+    perf_mod.addImport("what-changed", perf_lib_mod);
 
     const perf = b.addExecutable(.{
         .name = "perf",
@@ -164,4 +175,49 @@ fn releasePathFor(b: *std.Build, target: std.Target) []const u8 {
 
     const name = if (target.os.tag == .windows) "what-changed.exe" else "what-changed";
     return b.fmt("bin/{s}/{s}/{s}", .{ architecture, operating_system, name });
+}
+
+//
+// Compiles libyaml's C sources into `module`, and lets it `@import("libyaml")` for the Zig
+// translation of `yaml.h`.
+//
+// The C files are listed rather than globbed because libyaml's own build lists exactly these.
+// `YAML_DECLARE_STATIC` stops `yaml.h` marking its functions for a shared library, and the
+// version macros are the ones libyaml's own build defines, read by `yaml_get_version`.
+//
+pub fn add_libyaml(
+    b: *std.Build,
+    module: *std.Build.Module,
+    libyaml_dep: *std.Build.Dependency,
+    target: std.Build.ResolvedTarget,
+    optimize: std.builtin.OptimizeMode,
+) void {
+    module.link_libc = true;
+    module.addIncludePath(libyaml_dep.path("include"));
+    module.addCMacro("YAML_DECLARE_STATIC", "1");
+    module.addCMacro("YAML_VERSION_MAJOR", "0");
+    module.addCMacro("YAML_VERSION_MINOR", "2");
+    module.addCMacro("YAML_VERSION_PATCH", "7");
+    module.addCMacro("YAML_VERSION_STRING", "\"0.2.7\"");
+    module.addCSourceFiles(.{
+        .root = libyaml_dep.path("src"),
+        .files = &.{
+            "api.c",
+            "dumper.c",
+            "emitter.c",
+            "loader.c",
+            "parser.c",
+            "reader.c",
+            "scanner.c",
+            "writer.c",
+        },
+    });
+
+    const translate = b.addTranslateC(.{
+        .root_source_file = libyaml_dep.path("include/yaml.h"),
+        .target = target,
+        .optimize = optimize,
+    });
+    translate.defineCMacro("YAML_DECLARE_STATIC", "1");
+    module.addImport("libyaml", translate.createModule());
 }

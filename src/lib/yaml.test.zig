@@ -9,48 +9,24 @@ const testing = std.testing;
 //
 // Parses text in a test, failing the test with the syntax error's own words if it will not parse.
 //
-fn parseForTest(allocator: std.mem.Allocator, text: []const u8) !Value {
-    var err: ?yaml.SyntaxError = null;
-    return yaml.parse(allocator, text, &err) catch |caught| {
-        if (err) |detail| std.debug.print("YAML error: {s} at line {d}\n", .{ detail.message, detail.line });
+pub fn parseForTest(allocator: std.mem.Allocator, text: []const u8) !Value {
+    var fail = Failure.init(allocator);
+    return yaml.parseOrFail(allocator, text, "test YAML", &fail) catch |caught| {
+        std.debug.print("{s}\n", .{fail.text()});
         return caught;
     };
 }
 
-test "isSequenceEntry recognises a dash that starts an item" {
-    try testing.expect(yaml.isSequenceEntry("- item"));
-    try testing.expect(yaml.isSequenceEntry("-"));
-    try testing.expect(!yaml.isSequenceEntry("-5"));
-    try testing.expect(!yaml.isSequenceEntry("key: value"));
-    try testing.expect(!yaml.isSequenceEntry(""));
-}
-
-test "splitMappingEntry splits on a colon followed by a space or the end of the line" {
-    const with_value = yaml.splitMappingEntry("name: alpha").?;
-    try testing.expectEqualStrings("name", with_value.key);
-    try testing.expectEqualStrings("alpha", with_value.rest);
-
-    const without_value = yaml.splitMappingEntry("paths:").?;
-    try testing.expectEqualStrings("paths", without_value.key);
-    try testing.expectEqualStrings("", without_value.rest);
-
-    try testing.expect(yaml.splitMappingEntry("just a scalar") == null);
-    try testing.expect(yaml.splitMappingEntry("https://example.com") == null);
-    try testing.expect(yaml.splitMappingEntry(": no key") == null);
-}
-
-test "splitMappingEntry ignores a colon inside quotes" {
-    const entry = yaml.splitMappingEntry("\"a: b\": value").?;
-    try testing.expectEqualStrings("\"a: b\"", entry.key);
-    try testing.expectEqualStrings("value", entry.rest);
-}
-
-test "stripComment removes a comment but leaves a hash inside a word" {
-    try testing.expectEqualStrings("name: alpha", yaml.stripComment("name: alpha # a comment"));
-    try testing.expectEqualStrings("", yaml.stripComment("# whole line"));
-    try testing.expectEqualStrings("name: a#b", yaml.stripComment("name: a#b"));
-    try testing.expectEqualStrings("name: \"a # b\"", yaml.stripComment("name: \"a # b\" # gone"));
-    try testing.expectEqualStrings("name: alpha", yaml.stripComment("name: alpha   "));
+//
+// Checks that text is refused, and that the message says `expected` somewhere in it.
+//
+pub fn expectRefused(allocator: std.mem.Allocator, text: []const u8, expected: []const u8) !void {
+    var fail = Failure.init(allocator);
+    try testing.expectError(error.Failed, yaml.parseOrFail(allocator, text, "test YAML", &fail));
+    if (std.mem.indexOf(u8, fail.text(), expected) == null) {
+        std.debug.print("expected \"{s}\" in: {s}\n", .{ expected, fail.text() });
+        return error.TestExpectedRefusal;
+    }
 }
 
 test "isNull, isTrue and isFalse read the words YAML gives a meaning to" {
@@ -223,56 +199,47 @@ test "parse refuses a misaligned key under a sequence item" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    var err: ?yaml.SyntaxError = null;
-    try testing.expectError(error.Syntax, yaml.parse(arena.allocator(),
+    try expectRefused(arena.allocator(),
         \\targets:
         \\  - name: alpha
         \\   paths: [bad indent]
-    , &err));
-    try testing.expectEqual(@as(usize, 3), err.?.line);
+    , "at line 3");
 }
 
 test "parse refuses a tab used for indentation" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    var err: ?yaml.SyntaxError = null;
-    try testing.expectError(error.Syntax, yaml.parse(arena.allocator(), "targets:\n\t- name: alpha", &err));
-    try testing.expectEqual(@as(usize, 2), err.?.line);
+    try expectRefused(arena.allocator(), "targets:\n\t- name: alpha", "at line 2");
 }
 
 test "parse refuses an unterminated flow sequence" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    var err: ?yaml.SyntaxError = null;
-    try testing.expectError(error.Syntax, yaml.parse(arena.allocator(), "ignore: [.md, .txt", &err));
-    try testing.expect(err != null);
+    try expectRefused(arena.allocator(), "ignore: [.md, .txt", "not valid YAML");
 }
 
 test "parse refuses a second document" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    var err: ?yaml.SyntaxError = null;
-    try testing.expectError(error.Syntax, yaml.parse(arena.allocator(), "name: a\n---\nname: b", &err));
+    try expectRefused(arena.allocator(), "name: a\n---\nname: b", "more than one document");
 }
 
 test "parse refuses an unsupported YAML feature rather than guessing" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    var err: ?yaml.SyntaxError = null;
-    try testing.expectError(error.Syntax, yaml.parse(arena.allocator(), "base: &anchor\n  name: alpha", &err));
+    try expectRefused(arena.allocator(), "base: &anchor\n  name: alpha", "not support");
 }
 
 test "parse of an empty document is null" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
 
-    var err: ?yaml.SyntaxError = null;
-    try testing.expect(try yaml.parse(arena.allocator(), "", &err) == .null);
-    try testing.expect(try yaml.parse(arena.allocator(), "\n\n# only a comment\n", &err) == .null);
+    try testing.expect(try parseForTest(arena.allocator(), "") == .null);
+    try testing.expect(try parseForTest(arena.allocator(), "\n\n# only a comment\n") == .null);
 }
 
 test "parse reads a top-level sequence" {
@@ -435,4 +402,124 @@ test "stringify then parse gives back the same document" {
     try testing.expectEqualStrings("unit", value.get(first, "name").?.string);
     try testing.expectEqual(true, value.get(first, "appliesHere").?.bool);
     try testing.expectEqualStrings("", value.get(first, "previousHash").?.string);
+}
+
+//
+// Parses text that must be refused, with `std.testing.allocator`, and checks the message says
+// `expected` somewhere in it. Frees the message, so a leak anywhere in the failed parse fails the
+// test.
+//
+pub fn expect_refused_without_leaks(text: []const u8, expected: []const u8) !void {
+    var fail = Failure.init(testing.allocator);
+    defer {
+        if (fail.message) |message| {
+            testing.allocator.free(message);
+        }
+    }
+
+    try testing.expectError(
+        error.Failed,
+        yaml.parseOrFail(testing.allocator, text, "test YAML", &fail),
+    );
+    if (std.mem.indexOf(u8, fail.text(), expected) == null) {
+        std.debug.print("expected \"{s}\" in: {s}\n", .{ expected, fail.text() });
+        return error.TestExpectedRefusal;
+    }
+}
+
+test "parseOrFail refuses a key that appears twice" {
+    try expect_refused_without_leaks(
+        "name: a\npaths: [src]\nname: b\n",
+        "the key \"name\" appears twice at line 3",
+    );
+}
+
+test "parseOrFail refuses aliases, tags, block scalars and complex keys" {
+    try expect_refused_without_leaks("base: [a]\nother: *base\n", "an alias");
+    try expect_refused_without_leaks("base: &shared [a]\n", "an anchor or tag");
+    try expect_refused_without_leaks("name: !custom alpha\n", "an anchor or tag");
+    try expect_refused_without_leaks("text: |\n  line one\n", "a block scalar");
+    try expect_refused_without_leaks("? [a, b]\n: c\n", "a key that is not a plain string");
+}
+
+test "parseOrFail reads a key with no value on the last line as null" {
+    var fail = Failure.init(testing.allocator);
+
+    const parsed = try yaml.parseOrFail(testing.allocator, "word: alpha\nignore:\n", "test YAML", &fail);
+    defer yaml.__freeValue(testing.allocator, parsed);
+
+    try testing.expectEqualStrings("alpha", value.get(parsed, "word").?.string);
+    try testing.expect(value.get(parsed, "ignore").? == .null);
+}
+
+test "__plainScalar types the words and numbers YAML gives a meaning to" {
+    try testing.expect(try yaml.__plainScalar(testing.allocator, "~") == .null);
+    try testing.expectEqual(true, (try yaml.__plainScalar(testing.allocator, "True")).bool);
+    try testing.expectEqual(false, (try yaml.__plainScalar(testing.allocator, "false")).bool);
+    const whole = try yaml.__plainScalar(testing.allocator, "-3");
+    try testing.expectEqual(@as(i64, -3), whole.integer);
+
+    const fraction = try yaml.__plainScalar(testing.allocator, "2.5");
+    try testing.expectEqual(@as(f64, 2.5), fraction.float);
+
+    const word = try yaml.__plainScalar(testing.allocator, "inf");
+    defer yaml.__freeValue(testing.allocator, word);
+
+    try testing.expectEqualStrings("inf", word.string);
+}
+
+//
+// Parses a document with every kind of value in it and frees the result, so every allocation the
+// parse makes can be failed in turn.
+//
+pub fn parse_and_free(gpa: std.mem.Allocator) !void {
+    var fail = Failure.init(gpa);
+    defer {
+        if (fail.message) |message| {
+            gpa.free(message);
+        }
+    }
+
+    const parsed = try yaml.parseOrFail(gpa,
+        \\name: alpha
+        \\count: 3
+        \\ratio: 0.5
+        \\on: true
+        \\quoted: "text"
+        \\nothing:
+        \\paths: [src, docs]
+        \\nested:
+        \\  - key: value
+        \\    more: [1, 2]
+    , "test YAML", &fail);
+    yaml.__freeValue(gpa, parsed);
+}
+
+test "parseOrFail frees everything when an allocation fails" {
+    try testing.checkAllAllocationFailures(testing.allocator, parse_and_free, .{});
+}
+
+//
+// Parses a document that is refused part way through, after values have been built, so every
+// allocation made before the refusal can be failed in turn.
+//
+pub fn parse_refused(gpa: std.mem.Allocator) !void {
+    var fail = Failure.init(gpa);
+    defer {
+        if (fail.message) |message| {
+            gpa.free(message);
+        }
+    }
+
+    const text = "name: a\npaths: [src, docs]\nname: b\n";
+    const parsed = yaml.parseOrFail(gpa, text, "test YAML", &fail) catch |err| switch (err) {
+        error.Failed => return,
+        error.OutOfMemory => return error.OutOfMemory,
+    };
+    yaml.__freeValue(gpa, parsed);
+    return error.TestExpectedRefusal;
+}
+
+test "parseOrFail frees what it built when it refuses a document and an allocation fails" {
+    try testing.checkAllAllocationFailures(testing.allocator, parse_refused, .{});
 }
