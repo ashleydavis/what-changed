@@ -6,7 +6,7 @@ const std = @import("std");
 const wc = @import("what-changed");
 const main = @import("../main.zig");
 
-const commander = wc.commander;
+const commander = @import("commander");
 
 const Command = commander.Command;
 const ReportOptions = wc.run.ReportOptions;
@@ -19,14 +19,18 @@ pub fn summaryCommand(allocator: std.mem.Allocator, io: std.Io, environ: ?*const
 }
 
 //
-// Builds the `summary` command.
+// Builds the `summary` command. Returns it owned by the caller.
 //
-pub fn buildSummaryCommand(allocator: std.mem.Allocator) *Command {
-    return Command.init(allocator, "summary")
+pub fn buildSummaryCommand(allocator: std.mem.Allocator) !*Command {
+    const command = try Command.create(allocator, "summary");
+    errdefer command.destroy(allocator);
+
+    _ = command
         .description("Show the changed files grouped under the targets they fall under.")
-        .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
-        .option("--output <format>", "How to render the result: text, json or yaml.", "text")
+        .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
+        .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
         .action(action);
+    return command;
 }
 
 //
@@ -42,8 +46,8 @@ fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
     defer gpa.free(cwd);
 
     try summaryCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, main.platformName(), command.output.out.?, stderr, .{
-        .config = command.optionValue("config"),
-        .output = command.optionValue("output"),
+        .config = if (command.get_option_value("config")) |value| value.string else null,
+        .output = command.get_option_value("output").?.string,
     });
 }
 

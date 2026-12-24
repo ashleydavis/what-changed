@@ -1,6 +1,5 @@
 const std = @import("std");
 const baseline = @import("baseline.zig");
-const commander = wc.commander;
 const testing = std.testing;
 const harness = @import("test/harness.zig");
 const wc = @import("what-changed");
@@ -171,51 +170,58 @@ test "baselineCommand declares capture, reset and show, with capture's aliases" 
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = baseline.baselineCommand(scenario.allocator());
+    const command = try baseline.baselineCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
-    try testing.expectEqualStrings("baseline", command.command_name);
-    try testing.expect(command.findSubcommand("capture") != null);
-    try testing.expect(command.findSubcommand("update") != null);
-    try testing.expect(command.findSubcommand("set") != null);
-    try testing.expect(command.findSubcommand("reset") != null);
-    try testing.expect(command.findSubcommand("show") != null);
+    try testing.expectEqualStrings("baseline", command.get_name());
+    try testing.expect(command.find_command("capture") != null);
+    try testing.expect(command.find_command("update") != null);
+    try testing.expect(command.find_command("set") != null);
+    try testing.expect(command.find_command("reset") != null);
+    try testing.expect(command.find_command("show") != null);
 
     //
     // Capture takes names and a config, and deliberately no --output: it prints one line of prose.
     //
-    const capture = command.findSubcommand("capture").?;
-    try testing.expect(capture.argument_spec != null);
-    try testing.expect(capture.findOption("--config") != null);
-    try testing.expect(capture.findOption("--output") == null);
+    const capture = command.find_command("capture").?;
+    try testing.expect(capture.registered_arguments.items.len == 1);
+    try testing.expect(capture.find_option("--config") != null);
+    try testing.expect(capture.find_option("--output") == null);
 }
 
 test "baseline capture takes its target names through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = baseline.baselineCommand(scenario.allocator());
+    const command = try baseline.baselineCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
     //
     // The real action reads the process's working directory, so parsing through to it would report
     // on whatever directory the tests run in. A parse that runs nothing still fills in what the
     // action would have read.
     //
-    const capture = command.findSubcommand("capture").?;
+    const capture = command.find_command("capture").?;
     _ = capture.action(harness.doNothing);
 
-    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
-    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "capture", "unit" });
+    try harness.parseArguments(scenario, testing.io, command, &.{ "capture", "unit" });
 
-    try testing.expectEqual(@as(usize, 1), capture.processed_args.len);
-    try testing.expectEqualStrings("unit", capture.processed_args[0]);
+    const names = capture.processed_args.items[0].?.list;
+    try testing.expectEqual(@as(usize, 1), names.len);
+    try testing.expectEqualStrings("unit", names[0].string);
 }
 
 test "the capture help warns against capturing a suite that did not run" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = baseline.baselineCommand(scenario.allocator());
-    const help = try commander.renderHelp(scenario.allocator(), command.findSubcommand("capture").?);
+    const command = try baseline.baselineCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
-    try testing.expect(std.mem.indexOf(u8, help, "only after that target has actually passed") != null);
+    //
+    // Asked for on the command line, because the warning is extra text written around the help
+    // rather than part of the help itself.
+    //
+    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, command, &.{ "capture", "--help" }));
+    try testing.expect(std.mem.indexOf(u8, scenario.printed(), "only after that target has actually passed") != null);
 }

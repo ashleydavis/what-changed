@@ -1,7 +1,7 @@
 const std = @import("std");
 const wc = @import("what-changed");
 
-const commander = wc.commander;
+const commander = @import("commander");
 
 const Command = commander.Command;
 
@@ -208,17 +208,21 @@ pub fn initCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []const u8, st
 }
 
 //
-// Builds the `init` command.
+// Builds the `init` command. Returns it owned by the caller.
 //
 // No --config option: everywhere else in the tool that means "read this config", and here it would
 // mean "write here", which is the kind of difference nobody reads a help page carefully enough to
 // notice. No --output either, for the same reason `baseline capture` has none: this is an action,
 // not a question with an answer to render.
 //
-pub fn buildInitCommand(allocator: std.mem.Allocator) *Command {
-    return Command.init(allocator, "init")
+pub fn buildInitCommand(allocator: std.mem.Allocator) !*Command {
+    const command = try Command.create(allocator, "init");
+    errdefer command.destroy(allocator);
+
+    _ = command
         .description("Write a starter config and add .what-changed/ to .gitignore. Neither is overwritten.")
         .action(action);
+    return command;
 }
 
 fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {

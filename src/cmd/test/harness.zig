@@ -1,5 +1,7 @@
 const std = @import("std");
+const commander = @import("commander");
 const wc = @import("what-changed");
+const main = @import("../../main.zig");
 
 //
 // What the command tests are driven with: a throwaway project on disk, a file list the test chose,
@@ -30,10 +32,20 @@ pub fn listFromScenario(lister: *const wc.list_files.FileLister, io: std.Io, env
 // An action that does nothing, put in place of a command's real one so a test can parse through to
 // the command and read back what the parse gave it.
 //
-pub fn doNothing(gpa: std.mem.Allocator, io: std.Io, command: *wc.commander.Command) anyerror!void {
+pub fn doNothing(gpa: std.mem.Allocator, io: std.Io, command: *commander.Command) anyerror!void {
     _ = gpa;
     _ = io;
     _ = command;
+}
+
+//
+// Gives a command and every command under it the scenario's writers, then parses the user's
+// arguments with it, as `main` does. A stop for help, the version or a mistake on the command line
+// comes back as `error.CommanderError`.
+//
+pub fn parseArguments(scenario: *Scenario, io: std.Io, command: *commander.Command, arguments: []const [:0]const u8) !void {
+    main.configureCommands(command, .{ .out = &scenario.captured.writer, .err = &scenario.errors.writer });
+    _ = try command.parse(scenario.allocator(), io, arguments, .{ .from = .user });
 }
 
 //

@@ -2,7 +2,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 const wc = @import("what-changed");
 
-const commander = wc.commander;
+const commander = @import("commander");
+const assert = std.debug.assert;
 const baseline_cmd = @import("cmd/baseline.zig");
 const cache_cmd = @import("cmd/cache.zig");
 const changes_cmd = @import("cmd/changes.zig");
@@ -45,35 +46,58 @@ const HELP_EXAMPLES =
 ;
 
 //
-// Builds the whole command line: the program, its options, and every subcommand.
+// Builds the whole command line: the program, its options, and every subcommand. Returns it owned
+// by the caller.
 //
-pub fn buildProgram(allocator: std.mem.Allocator) *commander.Command {
-    const program = commander.program(allocator)
-        .name("what-changed")
+pub fn buildProgram(allocator: std.mem.Allocator) !*commander.Command {
+    const program = try commander.Command.create(allocator, "what-changed");
+    errdefer program.destroy(allocator);
+
+    _ = program
         .description("Reports which files have changed since the recorded baseline, and which of the project's targets those changes fall under.")
         //
         // --config belongs to each subcommand, not here. Declaring it in both places makes the
         // parser resolve it to this one, where nothing reads it, and the value silently never
         // reaches the command that was asked for.
         //
-        .helpOption("--help", "Print this text.")
-        .version(wc.version.version, "-v, --version", "Print the version.")
-        .addHelpText("after", HELP_EXAMPLES)
-        .enablePositionalOptions(); // An option after a subcommand name belongs to that subcommand.
+        .help_option(allocator, .{ .flags = "--help", .description = "Print this text." })
+        .version(allocator, wc.version.version, .{ .flags = "-v, --version", .description = "Print the version." })
+        .add_help_text(allocator, .after, .{ .text = HELP_EXAMPLES })
+        .enable_positional_options(true); // An option after a subcommand name belongs to that subcommand.
 
     //
     // First, because it is the first thing a new project runs: everything below it needs a config,
-    // and this is what writes one.
+    // and this is what writes one. `add_command` takes ownership of each, even when it refuses one.
     //
-    program.addCommand(init_cmd.buildInitCommand(allocator));
-    program.addCommand(summary_cmd.buildSummaryCommand(allocator));
-    program.addCommand(changes_cmd.buildChangesCommand(allocator));
-    program.addCommand(targets_cmd.buildTargetsCommand(allocator));
-    program.addCommand(baseline_cmd.baselineCommand(allocator));
-    program.addCommand(cache_cmd.cacheCommand(allocator));
-    program.addCommand(version_cmd.buildVersionCommand(allocator));
+    _ = program.add_command(allocator, try init_cmd.buildInitCommand(allocator), .{});
+    _ = program.add_command(allocator, try summary_cmd.buildSummaryCommand(allocator), .{});
+    _ = program.add_command(allocator, try changes_cmd.buildChangesCommand(allocator), .{});
+    _ = program.add_command(allocator, try targets_cmd.buildTargetsCommand(allocator), .{});
+    _ = program.add_command(allocator, try baseline_cmd.baselineCommand(allocator), .{});
+    _ = program.add_command(allocator, try cache_cmd.cacheCommand(allocator), .{});
+    _ = program.add_command(allocator, try version_cmd.buildVersionCommand(allocator), .{});
 
+    try program.check_definition();
     return program;
+}
+
+//
+// Gives a command and every command under it the program's writers, and makes each one hand a
+// stop for help, the version or a mistake on the command line back from `parse` rather than end
+// the process, so `run` decides every exit code in one place.
+//
+// Every command needs its own, because a subcommand made on its own and added with `add_command`
+// keeps the settings it was made with.
+//
+pub fn configureCommands(command: *commander.Command, output: commander.OutputConfiguration) void {
+    assert(output.out != null);
+    assert(output.err != null);
+
+    command.output = output;
+    _ = command.exit_override(null);
+    for (command.commands.items) |subcommand| {
+        configureCommands(subcommand, output);
+    }
 }
 
 pub fn main(init: std.process.Init) u8 {
@@ -126,43 +150,32 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *std.Io.Wri
     //
     const arguments = if (argv.len > 1) argv[1..] else &[_][:0]const u8{};
 
-    var widened: std.ArrayList([]const u8) = .empty;
-    for (arguments) |argument| {
-        try widened.append(allocator, argument);
-    }
+    const program = try buildProgram(allocator);
+    defer program.destroy(allocator);
 
-    const program = buildProgram(allocator);
+    configureCommands(program, .{ .out = stdout, .err = stderr });
 
     //
     // With no subcommand there is nothing to do, so the usage text is what the user wants. Doing a
     // report instead would mean the one invocation someone tries first has a side effect they did
     // not ask for and cannot see coming.
     //
-    if (widened.items.len == 0) {
-        try commander.writeHelp(stdout, program, allocator);
+    if (arguments.len == 0) {
+        try program.output_help(allocator, .{});
         return 0;
     }
 
-    var runner = commander.Program{ .out = stdout, .err = stderr };
-    commander.parse(allocator, init.io, &runner, program, widened.items) catch |err| switch (err) {
+    _ = program.parse(allocator, init.io, arguments, .{ .from = .user }) catch |err| switch (err) {
         //
-        // Help and the version printed successfully, which is not a failure.
+        // The parse stopped for help, the version or a mistake on the command line, and has
+        // printed what it had to say. The exit code is commander's: 0 for help and the version.
         //
-        error.Displayed => return 0,
+        error.CommanderError => return program.exit_error.?.exit_code,
 
         //
-        // Either the command line was wrong, in which case the parser left the message, or an action
-        // failed, in which case it left one of its own.
+        // An action failed, and has printed its own message, or could not print at all.
         //
-        error.Refused => {
-            if (runner.message) |message| {
-                try stderr.print("{s}\n", .{message});
-            }
-            return error.Failed;
-        },
-
-        error.OutOfMemory => return error.OutOfMemory,
-        error.WriteFailed => return error.WriteFailed,
+        else => return err,
     };
 
     return 0;

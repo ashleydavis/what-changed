@@ -1,6 +1,7 @@
 const std = @import("std");
 const harness = @import("harness.zig");
 const wc = @import("what-changed");
+const commander = @import("commander");
 const testing = std.testing;
 
 test "a scenario gives each test its own empty project" {
@@ -42,9 +43,23 @@ test "doNothing runs without printing anything" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = wc.commander.Command.init(scenario.allocator(), "summary");
+    const command = try commander.Command.create(scenario.allocator(), "summary");
+    defer command.destroy(scenario.allocator());
     try harness.doNothing(scenario.allocator(), testing.io, command);
 
     try testing.expectEqualStrings("", scenario.printed());
     try testing.expectEqualStrings("", scenario.errors.written());
+}
+
+test "parseArguments parses the user's arguments with the scenario's writers" {
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    const command = try commander.Command.create(scenario.allocator(), "summary");
+    defer command.destroy(scenario.allocator());
+
+    _ = command.option(scenario.allocator(), "--config <path>", "The config file.", .{});
+
+    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, command, &.{"--nosuchoption"}));
+    try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
 }

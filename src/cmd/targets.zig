@@ -7,7 +7,7 @@ const std = @import("std");
 const wc = @import("what-changed");
 const main = @import("../main.zig");
 
-const commander = wc.commander;
+const commander = @import("commander");
 
 const Command = commander.Command;
 const ReportOptions = wc.run.ReportOptions;
@@ -32,13 +32,16 @@ pub fn targetsListCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []const
 }
 
 //
-// Builds the `targets` command and its `list` subcommand.
+// Builds the `targets` command and its `list` subcommand. Returns it owned by the caller.
 //
-pub fn buildTargetsCommand(allocator: std.mem.Allocator) *Command {
-    const cmd = Command.init(allocator, "targets")
+pub fn buildTargetsCommand(allocator: std.mem.Allocator) !*Command {
+    const cmd = try Command.create(allocator, "targets");
+    errdefer cmd.destroy(allocator);
+
+    _ = cmd
         .description("Print the names of the targets affected by the current changes, one per line. Targets that cannot run on this platform are never named.")
-        .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
-        .option("--output <format>", "How to render the result: text, json or yaml.", "text")
+        .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
+        .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
         .action(action);
 
     //
@@ -47,12 +50,12 @@ pub fn buildTargetsCommand(allocator: std.mem.Allocator) *Command {
     // subcommand never sees it: the flag is accepted, silently ignored, and the default used
     // instead. The same mistake as the --config one smoke scenario 3b guards against.
     //
-    _ = cmd.enablePositionalOptions();
+    _ = cmd.enable_positional_options(true);
 
-    _ = cmd.command("list")
+    _ = cmd.command(allocator, "list", .{})
         .description("Print every target that can run on this platform, one per line, regardless of what changed.")
-        .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
-        .option("--output <format>", "How to render the result: text, json or yaml.", "text")
+        .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
+        .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
         .action(listAction);
 
     return cmd;
@@ -65,8 +68,8 @@ fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
     defer gpa.free(cwd);
 
     try targetsCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, main.platformName(), command.output.out.?, stderr, .{
-        .config = command.optionValue("config"),
-        .output = command.optionValue("output"),
+        .config = if (command.get_option_value("config")) |value| value.string else null,
+        .output = command.get_option_value("output").?.string,
     });
 }
 
@@ -77,8 +80,8 @@ fn listAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!vo
     defer gpa.free(cwd);
 
     try targetsListCommand(gpa, io, cwd, main.platformName(), command.output.out.?, stderr, .{
-        .config = command.optionValue("config"),
-        .output = command.optionValue("output"),
+        .config = if (command.get_option_value("config")) |value| value.string else null,
+        .output = command.get_option_value("output").?.string,
     });
 }
 

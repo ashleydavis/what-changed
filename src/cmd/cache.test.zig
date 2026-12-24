@@ -1,7 +1,6 @@
 const std = @import("std");
 const wc = @import("what-changed");
 const cache = @import("cache.zig");
-const commander = wc.commander;
 const testing = std.testing;
 const harness = @import("test/harness.zig");
 
@@ -122,32 +121,33 @@ test "cacheCommand declares capture, reset and show, with capture's alias" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = cache.cacheCommand(scenario.allocator());
+    const command = try cache.cacheCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
-    try testing.expectEqualStrings("cache", command.command_name);
-    try testing.expect(command.findSubcommand("capture") != null);
-    try testing.expect(command.findSubcommand("update") != null);
-    try testing.expect(command.findSubcommand("reset") != null);
-    try testing.expect(command.findSubcommand("show") != null);
-    try testing.expect(command.findSubcommand("show").?.findOption("--output") != null);
+    try testing.expectEqualStrings("cache", command.get_name());
+    try testing.expect(command.find_command("capture") != null);
+    try testing.expect(command.find_command("update") != null);
+    try testing.expect(command.find_command("reset") != null);
+    try testing.expect(command.find_command("show") != null);
+    try testing.expect(command.find_command("show").?.find_option("--output") != null);
 }
 
 test "cache capture takes --config through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = cache.cacheCommand(scenario.allocator());
+    const command = try cache.cacheCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
     //
     // The real action reads the process's working directory, so parsing through to it would report
     // on whatever directory the tests run in. A parse that runs nothing still fills in what the
     // action would have read.
     //
-    const capture = command.findSubcommand("capture").?;
+    const capture = command.find_command("capture").?;
     _ = capture.action(harness.doNothing);
 
-    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
-    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "capture", "--config", "other.yaml" });
+    try harness.parseArguments(scenario, testing.io, command, &.{ "capture", "--config", "other.yaml" });
 
-    try testing.expectEqualStrings("other.yaml", capture.optionValue("config").?);
+    try testing.expectEqualStrings("other.yaml", capture.get_option_value("config").?.string);
 }

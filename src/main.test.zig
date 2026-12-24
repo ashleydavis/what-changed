@@ -1,7 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const main = @import("main.zig");
-const commander = wc.commander;
 const testing = std.testing;
 const harness = @import("cmd/test/harness.zig");
 const wc = @import("what-changed");
@@ -27,26 +26,31 @@ test "buildProgram declares every command the tool has" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = main.buildProgram(scenario.allocator());
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
 
     for ([_][]const u8{ "summary", "changes", "targets", "baseline", "cache", "version" }) |name| {
-        try testing.expect(program.findSubcommand(name) != null);
+        try testing.expect(program.find_command(name) != null);
     }
 
     //
     // The program declares no --config of its own. Declaring it in both places makes the parser
     // resolve it to the program's copy, where nothing reads it.
     //
-    try testing.expect(program.findOption("--config") == null);
-    try testing.expect(program.positional_options);
+    try testing.expect(program.find_option("--config") == null);
 }
 
 test "the program help names every command and the usage line a script looks for" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const help = try commander.renderHelp(scenario.allocator(), main.buildProgram(scenario.allocator()));
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
 
+    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"--help"}));
+    try testing.expectEqual(@as(u8, 0), program.exit_error.?.exit_code);
+
+    const help = scenario.printed();
     try testing.expect(std.mem.startsWith(u8, help, "Usage: what-changed [options] [command]"));
     for ([_][]const u8{ "summary", "changes", "targets", "baseline", "cache", "version" }) |name| {
         try testing.expect(std.mem.indexOf(u8, help, name) != null);
@@ -64,53 +68,91 @@ test "the program's help option is --help, and -h is not one of its spellings" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = main.buildProgram(scenario.allocator());
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
 
-    try testing.expect(program.isHelpFlag("--help"));
-    try testing.expect(!program.isHelpFlag("-h"));
-    try testing.expect(program.isVersionFlag("-v"));
-    try testing.expect(program.isVersionFlag("--version"));
+    const help = try program.help_information(scenario.allocator(), .{});
+    try testing.expect(std.mem.indexOf(u8, help, "  --help ") != null);
+    try testing.expect(std.mem.indexOf(u8, help, "-h, --help") == null);
+    try testing.expect(std.mem.indexOf(u8, help, "  -v, --version ") != null);
+
+    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"-h"}));
+    try testing.expectEqualStrings("error: unknown option '-h'\n", scenario.errors.written());
+}
+
+test "-v prints the version" {
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
+
+    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"-v"}));
+    try testing.expectEqual(@as(u8, 0), program.exit_error.?.exit_code);
+    try testing.expectEqualStrings(wc.version.version ++ "\n", scenario.printed());
 }
 
 test "an unknown option is refused through the whole program" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    var runner = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
 
-    try testing.expectError(error.Refused, commander.parse(scenario.allocator(), testing.io, &runner, main.buildProgram(scenario.allocator()), &.{"--nosuchoption"}));
-    try testing.expectEqualStrings("error: unknown option '--nosuchoption'", runner.message.?);
+    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"--nosuchoption"}));
+    try testing.expectEqual(@as(u8, 1), program.exit_error.?.exit_code);
+    try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
 }
 
 test "--config reaches the subcommand it follows" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = main.buildProgram(scenario.allocator());
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
 
     //
     // The real action reads the process's working directory, so parsing through to it would report
     // on whatever directory the tests run in. A parse that runs nothing still fills in what the
     // action would have read.
     //
-    const targets = program.findSubcommand("targets").?;
+    const targets = program.find_command("targets").?;
     _ = targets.action(harness.doNothing);
 
-    var runner = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
-
-    try commander.parse(scenario.allocator(), testing.io, &runner, program, &.{ "targets", "--config", "other.yaml" });
-    try testing.expectEqualStrings("other.yaml", targets.optionValue("config").?);
+    try harness.parseArguments(scenario, testing.io, program, &.{ "targets", "--config", "other.yaml" });
+    try testing.expectEqualStrings("other.yaml", targets.get_option_value("config").?.string);
 }
 
-test "an action's failure comes back as a refusal with its own message" {
+test "an action's failure comes back from the parse with its own message" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
+
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
 
     //
     // `version`, because its action is the one that reads nothing from the process.
     //
-    var runner = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
-
-    try testing.expectError(error.Refused, commander.parse(scenario.allocator(), testing.io, &runner, main.buildProgram(scenario.allocator()), &.{ "version", "--output", "xml" }));
+    try testing.expectError(error.Failed, harness.parseArguments(scenario, testing.io, program, &.{ "version", "--output", "xml" }));
     try testing.expect(std.mem.indexOf(u8, scenario.errors.written(), "Unknown --output format") != null);
+}
+
+test "configureCommands gives every command the writers and hands stops back from the parse" {
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    const program = try main.buildProgram(scenario.allocator());
+    defer program.destroy(scenario.allocator());
+
+    main.configureCommands(program, .{ .out = &scenario.captured.writer, .err = &scenario.errors.writer });
+
+    const capture = program.find_command("baseline").?.find_command("capture").?;
+    try testing.expect(capture.output.out == &scenario.captured.writer);
+    try testing.expect(capture.output.err == &scenario.errors.writer);
+
+    //
+    // Without the override a mistake on the command line would end the test process.
+    //
+    try testing.expectError(error.CommanderError, program.parse(scenario.allocator(), testing.io, &.{ "baseline", "capture", "--nosuchoption" }, .{ .from = .user }));
+    try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
 }

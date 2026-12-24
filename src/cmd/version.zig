@@ -1,7 +1,7 @@
 const std = @import("std");
 const wc = @import("what-changed");
 
-const commander = wc.commander;
+const commander = @import("commander");
 
 const Command = commander.Command;
 
@@ -47,18 +47,22 @@ pub fn versionCommand(allocator: std.mem.Allocator, stdout: *std.Io.Writer, stde
 }
 
 //
-// Builds the `version` command.
+// Builds the `version` command. Returns it owned by the caller.
 //
-pub fn buildVersionCommand(allocator: std.mem.Allocator) *Command {
-    return Command.init(allocator, "version")
+pub fn buildVersionCommand(allocator: std.mem.Allocator) !*Command {
+    const command = try Command.create(allocator, "version");
+    errdefer command.destroy(allocator);
+
+    _ = command
         .description("Print the version and which build this is.")
-        .option("--output <format>", "How to render the result: text, json or yaml.", "text")
+        .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
         .action(action);
+    return command;
 }
 
 fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
     _ = io;
-    try versionCommand(gpa, command.output.out.?, command.output.err.?, command.optionValue("output"));
+    try versionCommand(gpa, command.output.out.?, command.output.err.?, command.get_option_value("output").?.string);
 }
 
 test {

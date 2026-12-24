@@ -45,6 +45,15 @@ pub fn build(b: *std.Build) void {
     });
     exe_mod.addImport("what-changed", lib_mod);
 
+    //
+    // commander-zig, the command line parser, which only the CLI uses.
+    //
+    const commander_dep = b.dependency("commander", .{
+        .target = target,
+        .optimize = optimize,
+    });
+    exe_mod.addImport("commander", commander_dep.module("commander"));
+
     const exe = b.addExecutable(.{
         .name = "what-changed",
         .root_module = exe_mod,
@@ -97,6 +106,12 @@ pub fn build(b: *std.Build) void {
     });
     add_libyaml(b, release_lib_mod, libyaml_dep, target, .ReleaseFast);
     release_mod.addImport("what-changed", release_lib_mod);
+
+    const release_commander_dep = b.dependency("commander", .{
+        .target = target,
+        .optimize = .ReleaseFast,
+    });
+    release_mod.addImport("commander", release_commander_dep.module("commander"));
 
     const release_exe = b.addExecutable(.{
         .name = "what-changed",

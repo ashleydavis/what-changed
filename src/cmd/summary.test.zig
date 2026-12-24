@@ -1,7 +1,6 @@
 const std = @import("std");
 const wc = @import("what-changed");
 const summary = @import("summary.zig");
-const commander = wc.commander;
 const testing = std.testing;
 const harness = @import("test/harness.zig");
 
@@ -47,20 +46,22 @@ test "buildSummaryCommand declares the options and help the command line promise
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = summary.buildSummaryCommand(scenario.allocator());
+    const command = try summary.buildSummaryCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
-    try testing.expectEqualStrings("summary", command.command_name);
-    try testing.expect(command.findOption("--config") != null);
-    try testing.expect(command.findOption("--output") != null);
-    try testing.expectEqualStrings("text", command.findOption("--output").?.default_value.?);
-    try testing.expect(command.action_fn != null);
+    try testing.expectEqualStrings("summary", command.get_name());
+    try testing.expect(command.find_option("--config") != null);
+    try testing.expect(command.find_option("--output") != null);
+    try testing.expectEqualStrings("text", command.find_option("--output").?.default_value.?.string);
+    try testing.expect(command.action_handler != null);
 }
 
 test "the summary command takes its options through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = summary.buildSummaryCommand(scenario.allocator());
+    const command = try summary.buildSummaryCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
     //
     // The real action reads the process's working directory, so parsing through to it would report
@@ -69,9 +70,8 @@ test "the summary command takes its options through the parser" {
     //
     _ = command.action(harness.doNothing);
 
-    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
-    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "--config", "other.yaml" });
+    try harness.parseArguments(scenario, testing.io, command, &.{ "--config", "other.yaml" });
 
-    try testing.expectEqualStrings("other.yaml", command.optionValue("config").?);
-    try testing.expectEqualStrings("text", command.optionValue("output").?);
+    try testing.expectEqualStrings("other.yaml", command.get_option_value("config").?.string);
+    try testing.expectEqualStrings("text", command.get_option_value("output").?.string);
 }

@@ -36,9 +36,10 @@ test "buildChangesCommand declares the options and help the command line promise
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = changes.buildChangesCommand(scenario.allocator());
+    const command = try changes.buildChangesCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
-    try testing.expectEqualStrings("changes", command.command_name);
-    try testing.expect(command.findOption("--config") != null);
-    try testing.expectEqualStrings("text", command.findOption("--output").?.default_value.?);
+    try testing.expectEqualStrings("changes", command.get_name());
+    try testing.expect(command.find_option("--config") != null);
+    try testing.expectEqualStrings("text", command.find_option("--output").?.default_value.?.string);
 }

@@ -1,7 +1,6 @@
 const std = @import("std");
 const wc = @import("what-changed");
 const version = @import("version.zig");
-const commander = wc.commander;
 const testing = std.testing;
 const harness = @import("test/harness.zig");
 
@@ -74,21 +73,22 @@ test "buildVersionCommand declares only --output" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = version.buildVersionCommand(scenario.allocator());
+    const command = try version.buildVersionCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
-    try testing.expectEqualStrings("version", command.command_name);
-    try testing.expect(command.findOption("--output") != null);
-    try testing.expect(command.findOption("--config") == null);
+    try testing.expectEqualStrings("version", command.get_name());
+    try testing.expect(command.find_option("--output") != null);
+    try testing.expect(command.find_option("--config") == null);
 }
 
 test "the version command runs through the parser" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = version.buildVersionCommand(scenario.allocator());
+    const command = try version.buildVersionCommand(scenario.allocator());
+    defer command.destroy(scenario.allocator());
 
-    var program = commander.Program{ .out = &scenario.captured.writer, .err = &scenario.errors.writer };
-    try commander.parse(scenario.allocator(), testing.io, &program, command, &.{ "--output", "json" });
+    try harness.parseArguments(scenario, testing.io, command, &.{ "--output", "json" });
 
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"commitHash\"") != null);
 }

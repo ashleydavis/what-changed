@@ -1,7 +1,7 @@
 const std = @import("std");
 const wc = @import("what-changed");
 
-const commander = wc.commander;
+const commander = @import("commander");
 
 const Command = commander.Command;
 const ReportOptions = wc.run.ReportOptions;
@@ -117,34 +117,36 @@ fn describeUnusable(source: wc.cache_store.JsonObjectFile) ?[]const u8 {
 }
 
 //
-// Builds the `baseline` command.
+// Builds the `baseline` command. Returns it owned by the caller.
 //
-pub fn baselineCommand(allocator: std.mem.Allocator) *Command {
-    const cmd = Command.init(allocator, "baseline")
-        .description("Manage the recorded baseline that changes are measured against.");
+pub fn baselineCommand(allocator: std.mem.Allocator) !*Command {
+    const cmd = try Command.create(allocator, "baseline");
+    errdefer cmd.destroy(allocator);
 
-    _ = cmd.command("capture")
-        .alias("update")
-        .alias("set")
+    _ = cmd.description("Manage the recorded baseline that changes are measured against.");
+
+    _ = cmd.command(allocator, "capture", .{})
+        .alias(allocator, "update")
+        .alias(allocator, "set")
         .description("Record what the named targets watch as their baseline. With no names, every target.")
-        .argument("[target names...]", "The targets to capture. With none, every target in the config is captured.")
-        .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
-        .addHelpText("after",
+        .argument(allocator, "[target names...]", "The targets to capture. With none, every target in the config is captured.", .{})
+        .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
+        .add_help_text(allocator, .after, .{ .text =
             \\
             \\Capture one target only after that target has actually passed. Capturing a target says "this suite
             \\passed against these files", so capturing one that did not run marks it as up to date when it is not.
-        )
+        })
         .action(captureAction);
 
-    _ = cmd.command("reset")
+    _ = cmd.command(allocator, "reset", .{})
         .description("Forget the baseline, so the next report treats every file as new.")
-        .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
+        .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
         .action(resetAction);
 
-    _ = cmd.command("show")
+    _ = cmd.command(allocator, "show", .{})
         .description("Show where the baseline is kept and what is recorded in it.")
-        .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
-        .option("--output <format>", "How to render the result: text, json or yaml.", "text")
+        .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
+        .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
         .action(showAction);
 
     return cmd;
@@ -156,7 +158,17 @@ fn captureAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror
     const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
     defer gpa.free(cwd);
 
-    try baselineSetCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, command.output.out.?, stderr, .{ .config = command.optionValue("config") }, command.processed_args);
+    //
+    // The names arrive as one list value. The runner takes them as text, borrowed from the list.
+    //
+    const name_values = command.processed_args.items[0].?.list;
+    const target_names = try gpa.alloc([]const u8, name_values.len);
+    defer gpa.free(target_names);
+    for (name_values, target_names) |name_value, *target_name| {
+        target_name.* = name_value.string;
+    }
+
+    try baselineSetCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null }, target_names);
 }
 
 fn resetAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
@@ -165,7 +177,7 @@ fn resetAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!v
     const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
     defer gpa.free(cwd);
 
-    try baselineResetCommand(gpa, io, cwd, command.output.out.?, stderr, .{ .config = command.optionValue("config") });
+    try baselineResetCommand(gpa, io, cwd, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null });
 }
 
 fn showAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
@@ -175,8 +187,8 @@ fn showAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!vo
     defer gpa.free(cwd);
 
     try baselineShowCommand(gpa, io, cwd, command.output.out.?, stderr, .{
-        .config = command.optionValue("config"),
-        .output = command.optionValue("output"),
+        .config = if (command.get_option_value("config")) |value| value.string else null,
+        .output = command.get_option_value("output").?.string,
     });
 }
 

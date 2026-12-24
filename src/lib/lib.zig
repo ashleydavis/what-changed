@@ -81,14 +81,6 @@ pub const categorize = @import("categorize.zig");
 pub const output = @import("output.zig");
 
 //
-// The command line library: a port of the parts of `commander` this tool uses.
-//
-// Here rather than beside main.zig because nothing in it is about what-changed. It knows about
-// commands, options and help text, and would work unchanged in any other CLI.
-//
-pub const commander = @import("commander.zig");
-
-//
 // The flows the commands are made of.
 //
 pub const run = @import("run.zig");
