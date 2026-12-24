@@ -320,3 +320,11 @@ test "toValueArray renders every change, and nothing as an empty array" {
 
     try testing.expectEqual(@as(usize, 0), (try changed_files.toValueArray(allocator, &.{})).array.items.len);
 }
+
+test "__lessThanChange orders changes by path" {
+    const a: changed_files.ChangedFile = .{ .path = "a.ts", .kind = .added, .hash = "", .previous_hash = "" };
+    const b: changed_files.ChangedFile = .{ .path = "b.ts", .kind = .deleted, .hash = "", .previous_hash = "" };
+    try testing.expect(changed_files.__lessThanChange({}, a, b));
+    try testing.expect(!changed_files.__lessThanChange({}, b, a));
+    try testing.expect(!changed_files.__lessThanChange({}, a, a));
+}

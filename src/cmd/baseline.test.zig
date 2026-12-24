@@ -210,6 +210,14 @@ test "baselineSetCommand hands the names through to the run" {
     try testing.expectEqualStrings("Captured the baseline for 1 target(s): unit.\n", scenario.printed());
 }
 
+test "__describeUnusable says what is wrong with a file that is there, and nothing otherwise" {
+    try testing.expect(baseline.__describeUnusable(.{ .object = .null }) == null);
+    try testing.expect(baseline.__describeUnusable(.absent) == null);
+    try testing.expectEqualStrings("The file is there and could not be read.", baseline.__describeUnusable(.{ .unreadable = error.AccessDenied }).?);
+    try testing.expectEqualStrings("The file is there and is not valid JSON.", baseline.__describeUnusable(.not_json).?);
+    try testing.expectEqualStrings("The file is there and does not hold a JSON object.", baseline.__describeUnusable(.not_an_object).?);
+}
+
 test "buildBaselineCommand declares capture, reset and show, with capture's aliases" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -280,4 +288,21 @@ test "the capture help warns against capturing a suite that did not run" {
     //
     try testing.expectError(error.CommanderError, harness.parseArguments(allocator, scenario, testing.io, command, &.{ "capture", "--help" }));
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "only after that target has actually passed") != null);
+}
+
+test "baselineResetCommand says so when the baseline cannot be written" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    //
+    // A file where the directory holding the baseline should be.
+    //
+    try scenario.project(testing.io, "baselinePath: blocker/baseline.json\ntargets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "blocker", "not a directory" }});
+
+    try testing.expectError(error.Failed, baseline.baselineResetCommand(allocator, testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{}));
+    try testing.expect(std.mem.startsWith(u8, scenario.errors.written(), "Failed to reset the baseline at \""));
 }

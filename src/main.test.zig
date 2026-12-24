@@ -188,3 +188,48 @@ test "configureCommands gives every command the writers and hands stops back fro
     try testing.expectError(error.CommanderError, program.parse(allocator, testing.io, &.{ "baseline", "capture", "--nosuchoption" }, .{ .from = .user }));
     try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
 }
+
+test "__run prints the program help and succeeds when there are no arguments" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    try testing.expectEqual(@as(u8, 0), try main.__run(allocator, testing.io, &.{}, &scenario.captured.writer, &scenario.errors.writer));
+    try testing.expect(std.mem.startsWith(u8, scenario.printed(), "Usage: what-changed"));
+    try testing.expectEqualStrings("", scenario.errors.written());
+}
+
+test "__run returns commander's exit code when the parse stops" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    try testing.expectEqual(@as(u8, 0), try main.__run(allocator, testing.io, &.{"--version"}, &scenario.captured.writer, &scenario.errors.writer));
+    try testing.expectEqualStrings(wc.version.version ++ "\n", scenario.printed());
+
+    try testing.expectEqual(@as(u8, 1), try main.__run(allocator, testing.io, &.{"--nosuchoption"}, &scenario.captured.writer, &scenario.errors.writer));
+    try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
+}
+
+test "__run runs the action the command line names and passes on its failure" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    //
+    // `version` reads nothing from the process, so it is the action a test can run for real.
+    //
+    try testing.expectEqual(@as(u8, 0), try main.__run(allocator, testing.io, &.{ "version", "--output", "json" }, &scenario.captured.writer, &scenario.errors.writer));
+    try testing.expect(std.mem.indexOf(u8, scenario.printed(), wc.version.version) != null);
+
+    try testing.expectError(error.Failed, main.__run(allocator, testing.io, &.{ "version", "--output", "xml" }, &scenario.captured.writer, &scenario.errors.writer));
+}

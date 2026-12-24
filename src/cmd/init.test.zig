@@ -190,6 +190,35 @@ test "addGitignoreEntry says which file it could not write" {
     try testing.expect(std.mem.endsWith(u8, scenario.errors.written(), "\n"));
 }
 
+test "__writeGitignore writes the contents it is given" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    const gitignore_path = try scenario.temporary.join(allocator, ".gitignore");
+    try init.__writeGitignore(testing.io, allocator, gitignore_path, "node_modules/\n", &scenario.errors.writer);
+    try testing.expectEqualStrings("node_modules/\n", try scenario.temporary.read(testing.io, allocator, ".gitignore"));
+    try testing.expectEqualStrings("", scenario.errors.written());
+}
+
+test "__writeGitignore names the file it could not write" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    const gitignore_path = try scenario.temporary.join(allocator, "missing/.gitignore");
+    try testing.expectError(error.Failed, init.__writeGitignore(testing.io, allocator, gitignore_path, "", &scenario.errors.writer));
+    const expected_start = try std.fmt.allocPrint(allocator, "Failed to write \"{s}\": ", .{gitignore_path});
+    try testing.expect(std.mem.startsWith(u8, scenario.errors.written(), expected_start));
+    try testing.expect(std.mem.endsWith(u8, scenario.errors.written(), "\n"));
+}
+
 test "initCommand writes both files and names them" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -244,4 +273,30 @@ test "initCommand run twice leaves both files as the first run wrote them" {
 
     try testing.expectEqualStrings(config_after_first, try scenario.temporary.read(testing.io, allocator, "what-changed.yaml"));
     try testing.expectEqualStrings(gitignore_after_first, try scenario.temporary.read(testing.io, allocator, ".gitignore"));
+}
+
+test "buildInitCommand declares init with an action and no options of its own" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const command = try init.buildInitCommand(allocator);
+    defer command.destroy(allocator);
+
+    try testing.expectEqualStrings("init", command.get_name());
+    try testing.expect(command.action_handler != null);
+    try testing.expect(command.options.items.len == 0);
+}
+
+test "writeStarterConfig says which file it could not write" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    const missing = try scenario.temporary.join(allocator, "missing");
+    try testing.expectError(error.Failed, init.writeStarterConfig(testing.io, allocator, missing, &scenario.errors.writer));
+    try testing.expect(std.mem.startsWith(u8, scenario.errors.written(), "Failed to write the what-changed config at \""));
 }

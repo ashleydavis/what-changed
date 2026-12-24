@@ -191,3 +191,20 @@ test "cache capture takes --config through the parser" {
 
     try testing.expectEqualStrings("other.yaml", capture.get_option_value("config").?.string);
 }
+
+test "cacheResetCommand says so when the cache cannot be written" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    //
+    // A file where the cache directory should be.
+    //
+    try scenario.project(testing.io, "cacheDir: blocker\ntargets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "blocker", "not a directory" }});
+
+    try testing.expectError(error.Failed, cache.cacheResetCommand(allocator, testing.io, scenario.temporary.path, &scenario.captured.writer, &scenario.errors.writer, .{}));
+    try testing.expect(std.mem.startsWith(u8, scenario.errors.written(), "Failed to reset the cache in \""));
+}

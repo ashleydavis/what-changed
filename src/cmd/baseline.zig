@@ -1,6 +1,5 @@
 const std = @import("std");
 const wc = @import("what-changed");
-
 const commander = @import("commander");
 
 const Command = commander.Command;
@@ -80,7 +79,7 @@ pub fn baselineShowCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []cons
     // it a file that is sitting right there and cannot be used reads exactly like one that was never
     // written, which is the one thing this command exists to tell apart.
     //
-    if (describeUnusable(loaded.source)) |problem| {
+    if (__describeUnusable(loaded.source)) |problem| {
         try stdout.print("{s} Everything counts as changed until it is fixed or reset.\n", .{problem});
         return;
     }
@@ -107,7 +106,7 @@ pub fn baselineShowCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []cons
 // A file that is absent is not a problem: it is a project that has not captured anything yet, which
 // the caller has its own sentence for.
 //
-fn describeUnusable(source: wc.cache_store.JsonObjectFile) ?[]const u8 {
+pub fn __describeUnusable(source: wc.cache_store.JsonObjectFile) ?[]const u8 {
     return switch (source) {
         .object, .absent => null,
         .unreadable => "The file is there and could not be read.",
@@ -136,60 +135,60 @@ pub fn buildBaselineCommand(allocator: std.mem.Allocator) !*Command {
             \\Capture one target only after that target has actually passed. Capturing a target says "this suite
             \\passed against these files", so capturing one that did not run marks it as up to date when it is not.
         })
-        .action(captureAction);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                //
+                // The names arrive as one list value. The runner takes them as text, borrowed from the list.
+                //
+                const name_values = command.processed_args.items[0].?.list;
+                const target_names = try gpa.alloc([]const u8, name_values.len);
+                defer gpa.free(target_names);
+                for (name_values, target_names) |name_value, *target_name| {
+                    target_name.* = name_value.string;
+                }
+
+                try baselineSetCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null }, target_names);
+            }
+        }.run);
 
     _ = cmd.command(allocator, "reset", .{})
         .description("Forget the baseline, so the next report treats every file as new.")
         .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
-        .action(resetAction);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                try baselineResetCommand(gpa, io, cwd, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null });
+            }
+        }.run);
 
     _ = cmd.command(allocator, "show", .{})
         .description("Show where the baseline is kept and what is recorded in it.")
         .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
         .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
-        .action(showAction);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                try baselineShowCommand(gpa, io, cwd, command.output.out.?, stderr, .{
+                    .config = if (command.get_option_value("config")) |value| value.string else null,
+                    .output = command.get_option_value("output").?.string,
+                });
+            }
+        }.run);
 
     return cmd;
-}
-
-fn captureAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    //
-    // The names arrive as one list value. The runner takes them as text, borrowed from the list.
-    //
-    const name_values = command.processed_args.items[0].?.list;
-    const target_names = try gpa.alloc([]const u8, name_values.len);
-    defer gpa.free(target_names);
-    for (name_values, target_names) |name_value, *target_name| {
-        target_name.* = name_value.string;
-    }
-
-    try baselineSetCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null }, target_names);
-}
-
-fn resetAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try baselineResetCommand(gpa, io, cwd, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null });
-}
-
-fn showAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try baselineShowCommand(gpa, io, cwd, command.output.out.?, stderr, .{
-        .config = if (command.get_option_value("config")) |value| value.string else null,
-        .output = command.get_option_value("output").?.string,
-    });
 }
 
 test {

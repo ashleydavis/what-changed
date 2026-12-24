@@ -82,7 +82,7 @@ pub const HashedFile = union(enum) {
 pub fn hashFile(io: std.Io, allocator: std.mem.Allocator, root_dir: []const u8, relative_path: []const u8, cache: *FileHashCache) std.mem.Allocator.Error!HashedFile {
     const full_path = try files.joinPath(allocator, &.{ root_dir, relative_path });
 
-    const stat = files.statFile(io, full_path) catch |err| return whyNot(err);
+    const stat = files.statFile(io, full_path) catch |err| return __whyNot(err);
 
     if (cache.get(relative_path)) |cached| {
         if (cached.mtime_ms == stat.mtime_ms and cached.size == stat.size) {
@@ -90,7 +90,7 @@ pub fn hashFile(io: std.Io, allocator: std.mem.Allocator, root_dir: []const u8, 
         }
     }
 
-    const hash = hashFileContent(io, allocator, full_path) catch |err| return whyNot(err);
+    const hash = hashFileContent(io, allocator, full_path) catch |err| return __whyNot(err);
 
     //
     // The key is copied because the cache outlives the file list it came from when the caller reuses
@@ -113,7 +113,7 @@ pub fn hashFile(io: std.Io, allocator: std.mem.Allocator, root_dir: []const u8, 
 // stopped this process reading it, which is worth saying out loud rather than passing off as a
 // deletion.
 //
-fn whyNot(err: anyerror) HashedFile {
+pub fn __whyNot(err: anyerror) HashedFile {
     return if (err == error.FileNotFound) .gone else .{ .unreadable = err };
 }
 

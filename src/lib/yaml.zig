@@ -454,7 +454,7 @@ pub fn needsQuoting(text: []const u8) bool {
 //
 // Writes a string as YAML, quoting it only when it would not read back as itself.
 //
-fn writeString(out: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!void {
+pub fn __writeString(out: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []const u8) std.mem.Allocator.Error!void {
     if (!needsQuoting(text)) {
         return out.appendSlice(allocator, text);
     }
@@ -476,22 +476,22 @@ fn writeString(out: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []co
 //
 // Writes a scalar: anything that is not an array or an object.
 //
-fn writeScalar(out: *std.ArrayList(u8), allocator: std.mem.Allocator, node: Value) std.mem.Allocator.Error!void {
+pub fn __writeScalar(out: *std.ArrayList(u8), allocator: std.mem.Allocator, node: Value) std.mem.Allocator.Error!void {
     switch (node) {
         .null => try out.appendSlice(allocator, "null"),
         .bool => |flag| try out.appendSlice(allocator, if (flag) "true" else "false"),
         .integer => |whole| try out.print(allocator, "{d}", .{whole}),
         .float => |number| try out.print(allocator, "{d}", .{number}),
         .number_string => |text| try out.appendSlice(allocator, text),
-        .string => |text| try writeString(out, allocator, text),
-        .array, .object => unreachable, // Handled by writeNode.
+        .string => |text| try __writeString(out, allocator, text),
+        .array, .object => unreachable, // Handled by __writeNode.
     }
 }
 
 //
 // True for a value that is written on the line after its key rather than on the key's own line.
 //
-fn isBlock(node: Value) bool {
+pub fn __isBlock(node: Value) bool {
     return switch (node) {
         .array => |array| array.items.len > 0,
         .object => |object| object.count() > 0,
@@ -506,26 +506,26 @@ fn isBlock(node: Value) bool {
 // sequence item needs: `- ` is printed, and then the item's first key has to land right after it
 // rather than on a line of its own.
 //
-fn writeNode(out: *std.ArrayList(u8), allocator: std.mem.Allocator, node: Value, indent: usize, first_line_written: bool) std.mem.Allocator.Error!void {
+pub fn __writeNode(out: *std.ArrayList(u8), allocator: std.mem.Allocator, node: Value, indent: usize, first_line_written: bool) std.mem.Allocator.Error!void {
     switch (node) {
         .array => |array| {
             if (array.items.len == 0) {
-                if (!first_line_written) try writeIndent(out, allocator, indent);
+                if (!first_line_written) try __writeIndent(out, allocator, indent);
                 try out.appendSlice(allocator, "[]");
                 return;
             }
             for (array.items, 0..) |item, at| {
                 if (at > 0 or !first_line_written) {
                     if (at > 0) try out.append(allocator, '\n');
-                    try writeIndent(out, allocator, indent);
+                    try __writeIndent(out, allocator, indent);
                 }
                 try out.appendSlice(allocator, "- ");
-                try writeNode(out, allocator, item, indent + 2, true);
+                try __writeNode(out, allocator, item, indent + 2, true);
             }
         },
         .object => |object| {
             if (object.count() == 0) {
-                if (!first_line_written) try writeIndent(out, allocator, indent);
+                if (!first_line_written) try __writeIndent(out, allocator, indent);
                 try out.appendSlice(allocator, "{}");
                 return;
             }
@@ -534,28 +534,28 @@ fn writeNode(out: *std.ArrayList(u8), allocator: std.mem.Allocator, node: Value,
             while (walker.next()) |entry| : (at += 1) {
                 if (at > 0 or !first_line_written) {
                     if (at > 0) try out.append(allocator, '\n');
-                    try writeIndent(out, allocator, indent);
+                    try __writeIndent(out, allocator, indent);
                 }
-                try writeString(out, allocator, entry.key_ptr.*);
+                try __writeString(out, allocator, entry.key_ptr.*);
                 try out.append(allocator, ':');
 
-                if (isBlock(entry.value_ptr.*)) {
+                if (__isBlock(entry.value_ptr.*)) {
                     try out.append(allocator, '\n');
-                    try writeNode(out, allocator, entry.value_ptr.*, indent + 2, false);
+                    try __writeNode(out, allocator, entry.value_ptr.*, indent + 2, false);
                 } else {
                     try out.append(allocator, ' ');
-                    try writeNode(out, allocator, entry.value_ptr.*, indent, true);
+                    try __writeNode(out, allocator, entry.value_ptr.*, indent, true);
                 }
             }
         },
-        else => try writeScalar(out, allocator, node),
+        else => try __writeScalar(out, allocator, node),
     }
 }
 
 //
 // Writes the given number of spaces.
 //
-fn writeIndent(out: *std.ArrayList(u8), allocator: std.mem.Allocator, indent: usize) std.mem.Allocator.Error!void {
+pub fn __writeIndent(out: *std.ArrayList(u8), allocator: std.mem.Allocator, indent: usize) std.mem.Allocator.Error!void {
     try out.appendNTimes(allocator, ' ', indent);
 }
 
@@ -568,7 +568,7 @@ pub fn stringify(allocator: std.mem.Allocator, root: Value) std.mem.Allocator.Er
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
 
-    try writeNode(&out, allocator, root, 0, false);
+    try __writeNode(&out, allocator, root, 0, false);
     return out.toOwnedSlice(allocator);
 }
 

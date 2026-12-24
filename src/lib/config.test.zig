@@ -556,3 +556,101 @@ test "parseTarget refuses anything that is not an object" {
     try testing.expectError(error.Failed, config.parseTarget(allocator, value.str("unit"), &seen_names, &errors.writer));
     try testing.expectEqualStrings("what-changed config target must be an object, got \"unit\"\n", errors.written());
 }
+
+test "__readPathField reads a non-empty string and defaults an absent field" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    const parsed = try json.parse(allocator, "{\"cacheDir\": \"cache\"}");
+    try testing.expectEqualStrings("cache", try config.__readPathField(allocator, parsed, "cacheDir", "default", &errors.writer));
+    try testing.expectEqualStrings("default", try config.__readPathField(allocator, parsed, "baselinePath", "default", &errors.writer));
+    try testing.expectEqualStrings("", errors.written());
+}
+
+test "__readPathField refuses an empty string and a value that is not a string" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    const parsed = try json.parse(allocator, "{\"empty\": \"\", \"number\": 3}");
+    try testing.expectError(error.Failed, config.__readPathField(allocator, parsed, "empty", "default", &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "what-changed config field \"empty\" must be a non-empty string, got "));
+
+    errors.clearRetainingCapacity();
+    try testing.expectError(error.Failed, config.__readPathField(allocator, parsed, "number", "default", &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "what-changed config field \"number\" must be a non-empty string, got "));
+}
+
+test "__readStringArrayField reads strings, marks other entries, and defaults an absent field" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    const parsed = try json.parse(allocator, "{\"ignore\": [\".md\", 3]}");
+    const entries = try config.__readStringArrayField(allocator, parsed, "ignore", &errors.writer);
+    try testing.expectEqual(@as(usize, 2), entries.len);
+    try testing.expectEqualStrings(".md", entries[0]);
+    try testing.expect(config.__placeholderText(entries[1]) != null);
+
+    try testing.expectEqual(@as(usize, 0), (try config.__readStringArrayField(allocator, parsed, "always", &errors.writer)).len);
+    try testing.expectEqualStrings("", errors.written());
+}
+
+test "__readStringArrayField refuses a field that is not an array" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    const parsed = try json.parse(allocator, "{\"ignore\": \".md\"}");
+    try testing.expectError(error.Failed, config.__readStringArrayField(allocator, parsed, "ignore", &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "what-changed config field \"ignore\" must be an array, got "));
+}
+
+test "__nonStringPlaceholder and __placeholderText carry what was written past the checks" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const placeholder = try config.__nonStringPlaceholder(allocator, value.int(3));
+    try testing.expectEqual(@as(u8, 0), placeholder[0]);
+    try testing.expectEqualStrings(try value.describe(allocator, value.int(3)), config.__placeholderText(placeholder).?);
+
+    try testing.expect(config.__placeholderText("src") == null);
+    try testing.expect(config.__placeholderText("") == null);
+}
+
+test "validateWatchedPath refuses an empty path" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, config.validateWatchedPath("", "always", &errors.writer));
+    try testing.expectEqualStrings("what-changed config field \"always\" must hold non-empty strings, got \"\"\n", errors.written());
+}
+
+test "validateIgnoreExtension refuses an empty entry and one that was not a string" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, config.validateIgnoreExtension("", &errors.writer));
+    try testing.expectEqualStrings("what-changed config field \"ignore\" must hold non-empty strings, got \"\"\n", errors.written());
+
+    errors.clearRetainingCapacity();
+    const placeholder = try config.__nonStringPlaceholder(allocator, value.int(3));
+    try testing.expectError(error.Failed, config.validateIgnoreExtension(placeholder, &errors.writer));
+    try testing.expectEqualStrings("what-changed config field \"ignore\" must hold non-empty strings, got 3\n", errors.written());
+}

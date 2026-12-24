@@ -154,7 +154,7 @@ pub fn withCapturedTargets(allocator: std.mem.Allocator, baseline: *const Baseli
 //
 // What a capture is about to write, so the change applied under the lock has everything it needs.
 //
-const Capture = struct {
+pub const Capture = struct {
     captured: *const TargetBaselines,
     files: FileHashes,
 };
@@ -166,7 +166,7 @@ const Capture = struct {
 // capture safe: the merge starts from what the other writer left, not from what this process read
 // before waiting.
 //
-fn applyCapture(capture: Capture, allocator: std.mem.Allocator, current: Value) std.mem.Allocator.Error!Value {
+pub fn __applyCapture(capture: Capture, allocator: std.mem.Allocator, current: Value) std.mem.Allocator.Error!Value {
     const existing = try toBaseline(allocator, current);
     const merged = try withCapturedTargets(allocator, &existing, capture.captured, capture.files);
     return baselineToValue(allocator, &merged);
@@ -181,7 +181,7 @@ fn applyCapture(capture: Capture, allocator: std.mem.Allocator, current: Value) 
 // would each keep only their own target, and whichever wrote second would discard the other's.
 //
 pub fn captureTargets(io: std.Io, allocator: std.mem.Allocator, baseline_path: []const u8, captured: *const TargetBaselines, recorded_files: FileHashes, stderr: *std.Io.Writer) !void {
-    try cache_store.updateJsonFile(io, allocator, baseline_path, Capture{ .captured = captured, .files = recorded_files }, applyCapture, stderr);
+    try cache_store.updateJsonFile(io, allocator, baseline_path, Capture{ .captured = captured, .files = recorded_files }, __applyCapture, stderr);
 }
 
 //

@@ -108,7 +108,7 @@ pub fn toValueArray(allocator: std.mem.Allocator, changes: []const ChangedFile) 
 //
 // Orders two changes by path, for sorting.
 //
-fn lessThanChange(_: void, left: ChangedFile, right: ChangedFile) bool {
+pub fn __lessThanChange(_: void, left: ChangedFile, right: ChangedFile) bool {
     return std.mem.order(u8, left.path, right.path) == .lt;
 }
 
@@ -159,7 +159,7 @@ pub fn diffFileHashes(allocator: std.mem.Allocator, current: *const FileHashes, 
     }
 
     const sorted = try changes.toOwnedSlice(allocator);
-    std.mem.sort(ChangedFile, sorted, {}, lessThanChange);
+    std.mem.sort(ChangedFile, sorted, {}, __lessThanChange);
     return sorted;
 }
 

@@ -1,6 +1,7 @@
 const std = @import("std");
 const value = @import("value.zig");
 const yaml = @import("yaml.zig");
+const json = @import("json.zig");
 const libyaml = @import("libyaml");
 const Value = value.Value;
 const testing = std.testing;
@@ -666,4 +667,81 @@ test "__mappingValue refuses a key that appears twice" {
     try skipEvents(&parser, "{a: x, a: y}", 3, &errors.writer);
     try testing.expectError(error.Failed, yaml.__mappingValue(testing.allocator, &parser, "test YAML", &errors.writer));
     try testing.expect(std.mem.indexOf(u8, errors.written(), "the key \"a\" appears twice") != null);
+}
+
+//
+// Runs one of the writing functions into a fresh buffer and returns what it wrote, owned by
+// `allocator`.
+//
+fn written(allocator: std.mem.Allocator, comptime write: anytype, args: anytype) ![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try @call(.auto, write, .{ &out, allocator } ++ args);
+    return out.toOwnedSlice(allocator);
+}
+
+test "__writeString quotes only what would not read back as itself" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    try testing.expectEqualStrings("plain", try written(allocator, yaml.__writeString, .{"plain"}));
+    try testing.expectEqualStrings("\"true\"", try written(allocator, yaml.__writeString, .{"true"}));
+    try testing.expectEqualStrings("\"a: \\\"b\\\"\\\\\\n\\r\\t\"", try written(allocator, yaml.__writeString, .{"a: \"b\"\\\n\r\t"}));
+}
+
+test "__writeScalar writes each kind of scalar" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    try testing.expectEqualStrings("null", try written(allocator, yaml.__writeScalar, .{Value.null}));
+    try testing.expectEqualStrings("true", try written(allocator, yaml.__writeScalar, .{Value{ .bool = true }}));
+    try testing.expectEqualStrings("false", try written(allocator, yaml.__writeScalar, .{Value{ .bool = false }}));
+    try testing.expectEqualStrings("42", try written(allocator, yaml.__writeScalar, .{Value{ .integer = 42 }}));
+    try testing.expectEqualStrings("1.5", try written(allocator, yaml.__writeScalar, .{Value{ .float = 1.5 }}));
+    try testing.expectEqualStrings("12345678901234567890", try written(allocator, yaml.__writeScalar, .{Value{ .number_string = "12345678901234567890" }}));
+    try testing.expectEqualStrings("name", try written(allocator, yaml.__writeScalar, .{Value{ .string = "name" }}));
+}
+
+test "__isBlock is true only for a collection with something in it" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    try testing.expect(yaml.__isBlock(try json.parse(allocator, "[1]")));
+    try testing.expect(yaml.__isBlock(try json.parse(allocator, "{\"a\": 1}")));
+    try testing.expect(!yaml.__isBlock(try json.parse(allocator, "[]")));
+    try testing.expect(!yaml.__isBlock(try json.parse(allocator, "{}")));
+    try testing.expect(!yaml.__isBlock(Value{ .string = "a" }));
+}
+
+test "__writeNode writes nested collections at their indentation" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const node = try json.parse(allocator, "{\"a\": [1, {\"b\": 2, \"c\": []}], \"d\": {}}");
+    try testing.expectEqualStrings(
+        \\  a:
+        \\    - 1
+        \\    - b: 2
+        \\      c: []
+        \\  d: {}
+    , try written(allocator, yaml.__writeNode, .{ node, 2, false }));
+    try testing.expectEqualStrings("[]", try written(allocator, yaml.__writeNode, .{ try json.parse(allocator, "[]"), 2, true }));
+}
+
+test "__writeIndent writes the number of spaces asked for" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    try testing.expectEqualStrings("   ", try written(allocator, yaml.__writeIndent, .{@as(usize, 3)}));
+    try testing.expectEqualStrings("", try written(allocator, yaml.__writeIndent, .{@as(usize, 0)}));
+}
+
+test "needsQuoting quotes a line break or tab inside the text" {
+    try testing.expect(yaml.needsQuoting("a\nb"));
+    try testing.expect(yaml.needsQuoting("a\rb"));
+    try testing.expect(yaml.needsQuoting("a\tb"));
 }

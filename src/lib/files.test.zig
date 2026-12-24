@@ -348,3 +348,11 @@ test "readWorkingDirectory passes on running out of memory and leaks nothing" {
     //
     try testing.checkAllAllocationFailures(testing.allocator, readWorkingDirectoryAndFree, .{});
 }
+
+test "errorCode falls back to the error's own name" {
+    try testing.expectEqualStrings("Unexpected", files.errorCode(error.Unexpected));
+}
+
+test "sleepMs waits and returns" {
+    files.sleepMs(testing.io, 1);
+}

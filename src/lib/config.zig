@@ -148,15 +148,15 @@ pub fn parseConfig(allocator: std.mem.Allocator, raw_text: []const u8, format: C
         return error.Failed;
     }
 
-    const cache_dir = try readPathField(allocator, parsed, "cacheDir", DEFAULT_CACHE_DIR, stderr);
-    const baseline_path = try readPathField(allocator, parsed, "baselinePath", DEFAULT_BASELINE_PATH, stderr);
+    const cache_dir = try __readPathField(allocator, parsed, "cacheDir", DEFAULT_CACHE_DIR, stderr);
+    const baseline_path = try __readPathField(allocator, parsed, "baselinePath", DEFAULT_BASELINE_PATH, stderr);
 
-    const always = try readStringArrayField(allocator, parsed, "always", stderr);
+    const always = try __readStringArrayField(allocator, parsed, "always", stderr);
     for (always) |watched_path| {
         try validateWatchedPath(watched_path, "always", stderr);
     }
 
-    const ignore = try readStringArrayField(allocator, parsed, "ignore", stderr);
+    const ignore = try __readStringArrayField(allocator, parsed, "ignore", stderr);
     for (ignore) |extension| {
         try validateIgnoreExtension(extension, stderr);
     }
@@ -200,7 +200,7 @@ pub fn parseConfig(allocator: std.mem.Allocator, raw_text: []const u8, format: C
 //
 // Reads a field that must be a non-empty string, or is absent and takes a default.
 //
-fn readPathField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, default: []const u8, stderr: *std.Io.Writer) ![]const u8 {
+pub fn __readPathField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, default: []const u8, stderr: *std.Io.Writer) ![]const u8 {
     const raw = value.get(parsed, field) orelse return default;
     switch (raw) {
         .string => |text| if (text.len > 0) return text,
@@ -218,7 +218,7 @@ fn readPathField(allocator: std.mem.Allocator, parsed: Value, field: []const u8,
 // The entries are not checked here. What makes an entry valid differs between the fields, and each
 // caller says so itself with a message naming that field.
 //
-fn readStringArrayField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+pub fn __readStringArrayField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     const raw = value.get(parsed, field) orelse return &.{};
 
     const array = switch (raw) {
@@ -239,7 +239,7 @@ fn readStringArrayField(allocator: std.mem.Allocator, parsed: Value, field: []co
     for (array.items) |item| {
         try entries.append(allocator, switch (item) {
             .string => |text| text,
-            else => try nonStringPlaceholder(allocator, item),
+            else => try __nonStringPlaceholder(allocator, item),
         });
     }
     return entries.toOwnedSlice(allocator);
@@ -251,14 +251,14 @@ fn readStringArrayField(allocator: std.mem.Allocator, parsed: Value, field: []co
 // Prefixed with a NUL, which no real path or extension can hold, so the checks downstream can tell
 // a placeholder from a genuine value and report the original rather than the rendering.
 //
-fn nonStringPlaceholder(allocator: std.mem.Allocator, item: Value) std.mem.Allocator.Error![]const u8 {
+pub fn __nonStringPlaceholder(allocator: std.mem.Allocator, item: Value) std.mem.Allocator.Error![]const u8 {
     return std.mem.concat(allocator, u8, &.{ "\x00", try value.describe(allocator, item) });
 }
 
 //
 // The rendering of a value that was not a string, or null when the entry really is a string.
 //
-fn placeholderText(entry: []const u8) ?[]const u8 {
+pub fn __placeholderText(entry: []const u8) ?[]const u8 {
     if (entry.len > 0 and entry[0] == 0) return entry[1..];
     return null;
 }
@@ -303,7 +303,7 @@ pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: 
         return error.Failed;
     }
 
-    const paths = try readStringArrayField(allocator, raw_target, "paths", stderr);
+    const paths = try __readStringArrayField(allocator, raw_target, "paths", stderr);
     const field_description = try std.fmt.allocPrint(allocator, "target \"{s}\" paths", .{name});
     for (paths) |watched_path| {
         try validateWatchedPath(watched_path, field_description, stderr);
@@ -324,9 +324,9 @@ pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: 
             },
         }
     }
-    const platforms = try readStringArrayField(allocator, raw_target, "platforms", stderr);
+    const platforms = try __readStringArrayField(allocator, raw_target, "platforms", stderr);
     for (platforms) |platform| {
-        if (placeholderText(platform)) |written| {
+        if (__placeholderText(platform)) |written| {
             try stderr.print("what-changed config target \"{s}\" field \"platforms\" must hold non-empty strings, got {s}\n", .{ name, written });
             return error.Failed;
         }
@@ -348,7 +348,7 @@ pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: 
 // climbs out with ".." would let the tool watch, and later report on, files outside the repository.
 //
 pub fn validateWatchedPath(watched_path: []const u8, field_description: []const u8, stderr: *std.Io.Writer) !void {
-    if (placeholderText(watched_path)) |written| {
+    if (__placeholderText(watched_path)) |written| {
         try stderr.print("what-changed config field \"{s}\" must hold non-empty strings, got {s}\n", .{ field_description, written });
         return error.Failed;
     }
@@ -376,7 +376,7 @@ pub fn validateWatchedPath(watched_path: []const u8, field_description: []const 
 // would quietly stop a suite from running.
 //
 pub fn validateIgnoreExtension(extension: []const u8, stderr: *std.Io.Writer) !void {
-    if (placeholderText(extension)) |written| {
+    if (__placeholderText(extension)) |written| {
         try stderr.print("what-changed config field \"ignore\" must hold non-empty strings, got {s}\n", .{written});
         return error.Failed;
     }

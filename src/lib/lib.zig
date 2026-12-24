@@ -2,17 +2,16 @@
 // The reusable half of the project, gathered under one name.
 //
 // What belongs here is anything not specific to what-changed: the file hashing, the config format,
-// the comparison, the output formats, the command line library. What does not is the application
-// itself, which is src/main.zig and src/cmd.
+// the comparison, the output formats. What does not is the application itself, which is
+// src/main.zig and src/cmd.
 //
 // The CLI and the benchmarks at perf-tests/run.zig both reach it through this one module, which is
 // what lets the benchmarks measure the real code rather than a copy of it.
 //
-// Most of what is here takes everything it needs as arguments and touches no global state: no argv,
-// no working directory, no stdout. That is what makes it reachable from a unit test, and it is a
-// property worth preserving module by module. It is not universal, though. `commander` is a command
-// line library, so it is about argv by definition, and `files` owns the one piece of global state in
-// the project, the `Io` every filesystem call goes through.
+// Everything here takes what it needs as arguments, the `Io`, the allocator and the writers included,
+// and touches no global state: no argv, no stdout. That is what makes it reachable from a unit test,
+// and it is a property worth preserving module by module. The one exception is
+// `files.readWorkingDirectory`, which reads the process's working directory for the commands' actions.
 //
 
 //

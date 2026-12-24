@@ -5,6 +5,7 @@ const cache_store = @import("cache_store.zig");
 const baseline_store = @import("baseline_store.zig");
 const categorize = @import("categorize.zig");
 const run = @import("run.zig");
+const config_module = @import("config.zig");
 const changed_files = @import("changed_files.zig");
 const output_module = @import("output.zig");
 const file_hashes_test = @import("file_hashes.test.zig");
@@ -971,4 +972,71 @@ test "renderReport in targets mode never explains a missing baseline" {
     // A script reads this list. Prose in it would have to be filtered out by every caller.
     //
     try testing.expectEqualStrings("unit\n", captured.written());
+}
+
+
+test "__hashFileTree hashes the files that are not ignored and writes the cache" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
+
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{ .{ "src/a.ts", "source" }, .{ "README.md", "ignored" } });
+
+    const tree = try run.__hashFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.errors.writer, .{});
+    try testing.expectEqual(@as(usize, 1), tree.file_paths.len);
+    try testing.expectEqualStrings("src/a.ts", tree.file_paths[0]);
+    try testing.expect(tree.file_hashes.get("src/a.ts") != null);
+    try testing.expectEqual(@as(usize, 0), tree.unreadable.len);
+    try testing.expectEqual(@as(usize, 2), tree.config.targets.len);
+
+    var cache = try cache_store.loadCache(testing.io, allocator, tree.cache_dir);
+    try testing.expectEqual(@as(usize, 1), cache.file_hashes.count());
+    try testing.expectEqualStrings("", harness.errors.written());
+}
+
+test "__hashFileTree says so when the file hash cache cannot be written" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
+
+    try harness.project(testing.io, "cacheDir: blocker\ntargets:\n  - name: unit\n    paths: [src]\n", &.{ .{ "src/a.ts", "source" }, .{ "blocker", "not a directory" } });
+
+    try testing.expectError(error.Failed, run.__hashFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.errors.writer, .{}));
+    try testing.expect(std.mem.startsWith(u8, harness.errors.written(), "Failed to write the file hash cache in \""));
+}
+
+test "__lessThanChangedFile orders changes by path" {
+    const a: ChangedFile = .{ .path = "a.ts", .kind = .added, .hash = "", .previous_hash = "" };
+    const b: ChangedFile = .{ .path = "b.ts", .kind = .modified, .hash = "", .previous_hash = "" };
+    try testing.expect(run.__lessThanChangedFile({}, a, b));
+    try testing.expect(!run.__lessThanChangedFile({}, b, a));
+    try testing.expect(!run.__lessThanChangedFile({}, a, a));
+}
+
+test "__containsName finds a name only when it is in the list" {
+    try testing.expect(run.__containsName(&.{ "unit", "docs" }, "docs"));
+    try testing.expect(!run.__containsName(&.{ "unit", "docs" }, "doc"));
+    try testing.expect(!run.__containsName(&.{}, "unit"));
+}
+
+test "__joinTargetNames lists every target name, comma separated" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var targets = [_]config_module.TargetConfig{
+        .{ .name = "unit", .paths = &.{}, .platforms = &.{} },
+        .{ .name = "docs", .paths = &.{}, .platforms = &.{} },
+    };
+    var config: config_module.Config = .{ .cache_dir = "c", .baseline_path = "b", .always = &.{}, .ignore = &.{}, .targets = &targets };
+    try testing.expectEqualStrings("unit, docs", try run.__joinTargetNames(allocator, config));
+
+    config.targets = &.{};
+    try testing.expectEqualStrings("", try run.__joinTargetNames(allocator, config));
 }

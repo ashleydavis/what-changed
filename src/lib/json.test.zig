@@ -130,3 +130,21 @@ test "parseOrFail returns the value when the text is good" {
     try testing.expectEqual(true, value.get(parsed, "ok").?.bool);
     try testing.expect(errors.written().len == 0);
 }
+
+test "parseDetailed names each way the text can be wrong" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const Case = struct { text: []const u8, detail: []const u8 };
+    const cases = [_]Case{
+        .{ .text = "[1, 2", .detail = "it ends in the middle of a value" },
+        .{ .text = "[x]", .detail = "it holds a character that cannot appear there" },
+        .{ .text = "{\"a\": 1, \"a\": 2}", .detail = "it is not well formed" },
+    };
+    for (cases) |case| {
+        var detail: ?[]const u8 = null;
+        try testing.expectError(error.Syntax, json.parseDetailed(allocator, case.text, &detail));
+        try testing.expectEqualStrings(case.detail, detail.?);
+    }
+}

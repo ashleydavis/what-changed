@@ -1,7 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const wc = @import("what-changed");
-
 const commander = @import("commander");
 const assert = std.debug.assert;
 const baseline_cmd = @import("cmd/baseline.zig");
@@ -14,7 +13,8 @@ const version_cmd = @import("cmd/version.zig");
 
 //
 // The entry point. It holds nothing but the command line definition and the wiring from the real
-// process to the flow in lib/run.zig, so there is nothing here that a test would want to reach.
+// process to the flow in lib/run.zig. `main` reads the process's arguments and writers and hands
+// them to `__run`, so a test can run the command line without the process.
 //
 // Each command's action gathers what its flow needs from the world outside it (the working
 // directory, the file lister, the platform, where output goes) and passes it in. That is the whole
@@ -84,7 +84,7 @@ pub fn buildProgram(allocator: std.mem.Allocator) !*commander.Command {
 //
 // Gives a command and every command under it the program's writers, and makes each one hand a
 // stop for help, the version or a mistake on the command line back from `parse` rather than end
-// the process, so `run` decides every exit code in one place.
+// the process, so `__run` decides every exit code in one place.
 //
 // Every command needs its own, because a subcommand made on its own and added with `add_command`
 // keeps the settings it was made with.
@@ -119,7 +119,17 @@ pub fn main(init: std.process.Init) u8 {
     //
     var stderr_file = std.Io.File.stderr().writer(init.io, &.{});
 
-    const exit_code = run(init, allocator, stdout, &stderr_file.interface) catch |err| blk: {
+    const argv = init.minimal.args.toSlice(allocator) catch |err| {
+        stderr_file.interface.print("Failed to read the command line: {s}\n", .{@errorName(err)}) catch {};
+        return 1;
+    };
+
+    //
+    // argv[0] is the program's own path, which nothing here reads.
+    //
+    const arguments = if (argv.len > 1) argv[1..] else &[_][:0]const u8{};
+
+    const exit_code = __run(allocator, init.io, arguments, stdout, &stderr_file.interface) catch |err| blk: {
         //
         // A refusal has printed its message already. Running out of memory and a failed write have
         // not, because nothing could be said at the point they happened.
@@ -137,19 +147,10 @@ pub fn main(init: std.process.Init) u8 {
 }
 
 //
-// Builds the command line and runs whatever it asked for.
+// Builds the command line, runs whatever `arguments` (the command line without the program's own
+// path) asked for, and returns the exit code.
 //
-fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !u8 {
-    const argv = init.minimal.args.toSlice(allocator) catch |err| {
-        try stderr.print("Failed to read the command line: {s}\n", .{@errorName(err)});
-        return error.Failed;
-    };
-
-    //
-    // argv[0] is the program's own path, which nothing here reads.
-    //
-    const arguments = if (argv.len > 1) argv[1..] else &[_][:0]const u8{};
-
+pub fn __run(allocator: std.mem.Allocator, io: std.Io, arguments: []const [:0]const u8, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !u8 {
     const program = try buildProgram(allocator);
     defer program.destroy(allocator);
 
@@ -165,7 +166,7 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *std.Io.Wri
         return 0;
     }
 
-    _ = program.parse(allocator, init.io, arguments, .{ .from = .user }) catch |err| switch (err) {
+    _ = program.parse(allocator, io, arguments, .{ .from = .user }) catch |err| switch (err) {
         //
         // The parse stopped for help, the version or a mistake on the command line, and has
         // printed what it had to say. The exit code is commander's: 0 for help and the version.

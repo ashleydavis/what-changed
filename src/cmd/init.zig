@@ -1,6 +1,5 @@
 const std = @import("std");
 const wc = @import("what-changed");
-
 const commander = @import("commander");
 
 const Command = commander.Command;
@@ -136,7 +135,7 @@ pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const 
     // whatever is actually wrong with the path.
     //
     const existing = wc.files.readFile(io, allocator, gitignore_path) catch {
-        try writeGitignore(io, allocator, gitignore_path, GITIGNORE_ENTRY ++ "\n", stderr);
+        try __writeGitignore(io, allocator, gitignore_path, GITIGNORE_ENTRY ++ "\n", stderr);
         return .created;
     };
 
@@ -159,7 +158,7 @@ pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const 
     const separator: []const u8 = if (existing.len == 0 or existing[existing.len - 1] == '\n') "" else "\n";
     const updated = try std.fmt.allocPrint(allocator, "{s}{s}{s}\n", .{ existing, separator, GITIGNORE_ENTRY });
 
-    try writeGitignore(io, allocator, gitignore_path, updated, stderr);
+    try __writeGitignore(io, allocator, gitignore_path, updated, stderr);
     return .created;
 }
 
@@ -169,7 +168,7 @@ pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const 
 // Its own function because both branches above write, and a failure to write the file the user owns
 // is worth the same message either way.
 //
-fn writeGitignore(io: std.Io, allocator: std.mem.Allocator, gitignore_path: []const u8, contents: []const u8, stderr: *std.Io.Writer) !void {
+pub fn __writeGitignore(io: std.Io, allocator: std.mem.Allocator, gitignore_path: []const u8, contents: []const u8, stderr: *std.Io.Writer) !void {
     wc.files.writeFile(io, gitignore_path, contents) catch |err| {
         try stderr.print("Failed to write \"{s}\": {s}\n", .{
             gitignore_path, try wc.files.describeOperation(allocator, err, "write", gitignore_path),
@@ -216,22 +215,22 @@ pub fn initCommand(allocator: std.mem.Allocator, io: std.Io, cwd: []const u8, st
 // not a question with an answer to render.
 //
 pub fn buildInitCommand(allocator: std.mem.Allocator) !*Command {
-    const command = try Command.create(allocator, "init");
-    errdefer command.destroy(allocator);
+    const cmd = try Command.create(allocator, "init");
+    errdefer cmd.destroy(allocator);
 
-    _ = command
+    _ = cmd
         .description("Write a starter config and add .what-changed/ to .gitignore. Neither is overwritten.")
-        .action(action);
-    return command;
-}
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
 
-fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
 
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try initCommand(gpa, io, cwd, command.output.out.?, stderr);
+                try initCommand(gpa, io, cwd, command.output.out.?, stderr);
+            }
+        }.run);
+    return cmd;
 }
 
 test {

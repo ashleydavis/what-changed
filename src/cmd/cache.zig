@@ -1,6 +1,5 @@
 const std = @import("std");
 const wc = @import("what-changed");
-
 const commander = @import("commander");
 
 const Command = commander.Command;
@@ -85,50 +84,50 @@ pub fn buildCacheCommand(allocator: std.mem.Allocator) !*Command {
         .alias(allocator, "update")
         .description("Refresh the cached hashes for the current tree, so the next report is fast.")
         .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
-        .action(captureAction);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                try cacheCaptureCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null });
+            }
+        }.run);
 
     _ = cmd.command(allocator, "reset", .{})
         .description("Empty the cache, so the next report rehashes every file. The baseline is untouched.")
         .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
-        .action(resetAction);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                try cacheResetCommand(gpa, io, cwd, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null });
+            }
+        }.run);
 
     _ = cmd.command(allocator, "show", .{})
         .description("Show where the cache is kept and how much is in it.")
         .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
         .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
-        .action(showAction);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                try cacheShowCommand(gpa, io, cwd, command.output.out.?, stderr, .{
+                    .config = if (command.get_option_value("config")) |value| value.string else null,
+                    .output = command.get_option_value("output").?.string,
+                });
+            }
+        }.run);
 
     return cmd;
-}
-
-fn captureAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try cacheCaptureCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null });
-}
-
-fn resetAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try cacheResetCommand(gpa, io, cwd, command.output.out.?, stderr, .{ .config = if (command.get_option_value("config")) |value| value.string else null });
-}
-
-fn showAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try cacheShowCommand(gpa, io, cwd, command.output.out.?, stderr, .{
-        .config = if (command.get_option_value("config")) |value| value.string else null,
-        .output = command.get_option_value("output").?.string,
-    });
 }
 
 test {

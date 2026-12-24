@@ -5,9 +5,8 @@
 
 const std = @import("std");
 const wc = @import("what-changed");
-const main = @import("../main.zig");
-
 const commander = @import("commander");
+const main = @import("../main.zig");
 
 const Command = commander.Command;
 const ReportOptions = wc.run.ReportOptions;
@@ -42,7 +41,19 @@ pub fn buildTargetsCommand(allocator: std.mem.Allocator) !*Command {
         .description("Print the names of the targets affected by the current changes, one per line. Targets that cannot run on this platform are never named.")
         .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
         .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
-        .action(action);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                try targetsCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, main.platformName(), command.output.out.?, stderr, .{
+                    .config = if (command.get_option_value("config")) |value| value.string else null,
+                    .output = command.get_option_value("output").?.string,
+                });
+            }
+        }.run);
 
     //
     // This command has both its own options and a subcommand declaring the same option names.
@@ -56,33 +67,21 @@ pub fn buildTargetsCommand(allocator: std.mem.Allocator) !*Command {
         .description("Print every target that can run on this platform, one per line, regardless of what changed.")
         .option(allocator, "--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", .{})
         .option(allocator, "--output <format>", "How to render the result: text, json or yaml.", .{ .default = .{ .string = "text" } })
-        .action(listAction);
+        .action(struct {
+            pub fn run(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
+                const stderr = command.output.err.?;
+
+                const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
+                defer gpa.free(cwd);
+
+                try targetsListCommand(gpa, io, cwd, main.platformName(), command.output.out.?, stderr, .{
+                    .config = if (command.get_option_value("config")) |value| value.string else null,
+                    .output = command.get_option_value("output").?.string,
+                });
+            }
+        }.run);
 
     return cmd;
-}
-
-fn action(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try targetsCommand(gpa, io, null, cwd, &wc.list_files.repo_file_lister, main.platformName(), command.output.out.?, stderr, .{
-        .config = if (command.get_option_value("config")) |value| value.string else null,
-        .output = command.get_option_value("output").?.string,
-    });
-}
-
-fn listAction(gpa: std.mem.Allocator, io: std.Io, command: *Command) anyerror!void {
-    const stderr = command.output.err.?;
-
-    const cwd = try wc.files.readWorkingDirectory(io, gpa, stderr);
-    defer gpa.free(cwd);
-
-    try targetsListCommand(gpa, io, cwd, main.platformName(), command.output.out.?, stderr, .{
-        .config = if (command.get_option_value("config")) |value| value.string else null,
-        .output = command.get_option_value("output").?.string,
-    });
 }
 
 test {

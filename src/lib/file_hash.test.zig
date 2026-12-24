@@ -433,3 +433,33 @@ test "hashFileContent reports a file that is not there rather than returning a d
     //
     try testing.expectError(error.FileNotFound, file_hash.hashFileContent(io, allocator, try temporary.join(allocator, "gone.ts")));
 }
+
+test "__whyNot calls a missing file gone and every other failure unreadable" {
+    try testing.expect(file_hash.__whyNot(error.FileNotFound) == .gone);
+    const unreadable = file_hash.__whyNot(error.AccessDenied);
+    try testing.expectEqual(@as(anyerror, error.AccessDenied), unreadable.unreadable);
+}
+
+test "cacheFromValue reads a size written as a float, and drops a negative one" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var record: value.Object = .empty;
+    try record.put(allocator, "mtimeMs", .{ .float = 1.5 });
+    try record.put(allocator, "size", .{ .float = 10 });
+    try record.put(allocator, "hash", value.str("hash-a"));
+
+    var negative: value.Object = .empty;
+    try negative.put(allocator, "mtimeMs", .{ .float = 1.5 });
+    try negative.put(allocator, "size", .{ .float = -1 });
+    try negative.put(allocator, "hash", value.str("hash-b"));
+
+    var object: value.Object = .empty;
+    try object.put(allocator, "a.ts", .{ .object = record });
+    try object.put(allocator, "b.ts", .{ .object = negative });
+
+    var cache = try file_hash.cacheFromValue(allocator, .{ .object = object });
+    try testing.expectEqual(@as(u64, 10), cache.get("a.ts").?.size);
+    try testing.expect(cache.get("b.ts") == null);
+}

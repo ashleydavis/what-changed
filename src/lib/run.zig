@@ -172,7 +172,7 @@ const HashedFileTree = struct {
 // optimisation: they say nothing about what changed, so recording them cannot make a later report
 // wrong however the run that computed them ends.
 //
-fn hashFileTree(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map, cwd: []const u8, file_lister: *const FileLister, stderr: *std.Io.Writer, options: ReportOptions) !HashedFileTree {
+pub fn __hashFileTree(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map, cwd: []const u8, file_lister: *const FileLister, stderr: *std.Io.Writer, options: ReportOptions) !HashedFileTree {
     const config_path = try config_module.resolveConfigPath(io, allocator, options.config, cwd, stderr);
     const root_dir = files.dirName(config_path);
     const config = try config_module.loadConfig(io, allocator, config_path, stderr);
@@ -209,7 +209,7 @@ fn hashFileTree(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.p
 // changed because there is only ever one comparison for them to disagree about.
 //
 pub fn compareFileTree(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map, cwd: []const u8, file_lister: *const FileLister, platform: []const u8, stdout: *std.Io.Writer, stderr: *std.Io.Writer, request: ReportRequest) !void {
-    var tree = try hashFileTree(allocator, io, environ, cwd, file_lister, stderr, request.options);
+    var tree = try __hashFileTree(allocator, io, environ, cwd, file_lister, stderr, request.options);
 
     //
     // The baseline is filtered by the same rule as the file list. Without this, adding an extension
@@ -275,14 +275,14 @@ pub fn allChangedFiles(allocator: std.mem.Allocator, categorized: CategorizedCha
     }
 
     const changes = try allocator.dupe(ChangedFile, by_path.values());
-    std.mem.sort(ChangedFile, changes, {}, lessThanChangedFile);
+    std.mem.sort(ChangedFile, changes, {}, __lessThanChangedFile);
     return changes;
 }
 
 //
 // Orders two changes by path, for sorting.
 //
-fn lessThanChangedFile(_: void, left: ChangedFile, right: ChangedFile) bool {
+pub fn __lessThanChangedFile(_: void, left: ChangedFile, right: ChangedFile) bool {
     return std.mem.order(u8, left.path, right.path) == .lt;
 }
 
@@ -402,7 +402,7 @@ pub fn listTargets(allocator: std.mem.Allocator, io: std.Io, cwd: []const u8, pl
 // Records the current tree as the baseline that later reports measure against.
 //
 pub fn runBaseline(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map, cwd: []const u8, file_lister: *const FileLister, stdout: *std.Io.Writer, stderr: *std.Io.Writer, options: ReportOptions, target_names: []const []const u8) !void {
-    var tree = try hashFileTree(allocator, io, environ, cwd, file_lister, stderr, options);
+    var tree = try __hashFileTree(allocator, io, environ, cwd, file_lister, stderr, options);
 
     //
     // An unknown name is refused rather than ignored. Capturing a name that matches no target would
@@ -416,7 +416,7 @@ pub fn runBaseline(allocator: std.mem.Allocator, io: std.Io, environ: ?*const st
         }
         if (!known) {
             try stderr.print("\"{s}\" is not a target in \"{s}\". Known targets: {s}\n", .{
-                requested, tree.config_path, try joinTargetNames(allocator, tree.config),
+                requested, tree.config_path, try __joinTargetNames(allocator, tree.config),
             });
             return error.Failed;
         }
@@ -429,7 +429,7 @@ pub fn runBaseline(allocator: std.mem.Allocator, io: std.Io, environ: ?*const st
     //
     var to_capture: std.ArrayList(config_module.TargetConfig) = .empty;
     for (tree.config.targets) |target| {
-        if (target_names.len == 0 or containsName(target_names, target.name)) {
+        if (target_names.len == 0 or __containsName(target_names, target.name)) {
             try to_capture.append(allocator, target);
         }
     }
@@ -455,7 +455,7 @@ pub fn runBaseline(allocator: std.mem.Allocator, io: std.Io, environ: ?*const st
 //
 // True when a name is in the list.
 //
-fn containsName(names: []const []const u8, name: []const u8) bool {
+pub fn __containsName(names: []const []const u8, name: []const u8) bool {
     for (names) |candidate| {
         if (std.mem.eql(u8, candidate, name)) return true;
     }
@@ -465,7 +465,7 @@ fn containsName(names: []const []const u8, name: []const u8) bool {
 //
 // Every target name in the config, comma separated, for the message that refuses an unknown one.
 //
-fn joinTargetNames(allocator: std.mem.Allocator, config: Config) std.mem.Allocator.Error![]const u8 {
+pub fn __joinTargetNames(allocator: std.mem.Allocator, config: Config) std.mem.Allocator.Error![]const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     for (config.targets) |target| {
         try names.append(allocator, target.name);
@@ -480,7 +480,7 @@ fn joinTargetNames(allocator: std.mem.Allocator, config: Config) std.mem.Allocat
 // does not touch.
 //
 pub fn runCacheCapture(allocator: std.mem.Allocator, io: std.Io, environ: ?*const std.process.Environ.Map, cwd: []const u8, file_lister: *const FileLister, stdout: *std.Io.Writer, stderr: *std.Io.Writer, options: ReportOptions) !void {
-    var tree = try hashFileTree(allocator, io, environ, cwd, file_lister, stderr, options);
+    var tree = try __hashFileTree(allocator, io, environ, cwd, file_lister, stderr, options);
 
     try stdout.print("Cache captured. {d} file hash(es) stored. The baseline is untouched.\n", .{tree.file_hashes.count()});
 }

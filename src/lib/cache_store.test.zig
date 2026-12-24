@@ -434,3 +434,99 @@ test "pruneFileHashes with no current paths keeps nothing" {
 
     try testing.expectEqual(@as(usize, 0), (try cache_store.pruneFileHashes(allocator, &hashes, &.{})).count());
 }
+
+test "__changeJsonFile writes what the change makes of the file" {
+    const io = testing.io;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    const path = try temporary.join(allocator, "data.json");
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try cache_store.__changeJsonFile(io, allocator, path, @as([]const u8, "first"), addField, &errors.writer);
+    try cache_store.__changeJsonFile(io, allocator, path, @as([]const u8, "second"), addField, &errors.writer);
+
+    const read_back = (try cache_store.readJsonObject(io, allocator, path)).contentOrNull();
+    try testing.expectEqual(true, value.get(read_back, "first").?.bool);
+    try testing.expectEqual(true, value.get(read_back, "second").?.bool);
+    try testing.expectEqualStrings("", errors.written());
+}
+
+test "__changeJsonFile refuses to write over a file it could not read" {
+    const io = testing.io;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    const path = try temporary.join(allocator, "data.json");
+    try files.makeDirPath(io, path);
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, cache_store.__changeJsonFile(io, allocator, path, @as([]const u8, "a"), addField, &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "Refused to write \""));
+}
+
+test "__changeJsonFile says which file it could not write" {
+    const io = testing.io;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+
+    //
+    // A name as long as a file name can be: the read finds no file, and the write fails because the
+    // temporary file it writes first has a longer name still.
+    //
+    const path = try temporary.join(allocator, "d" ** 255);
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, cache_store.__changeJsonFile(io, allocator, path, @as([]const u8, "a"), addField, &errors.writer));
+    const expected_start = try std.fmt.allocPrint(allocator, "Failed to write \"{s}\": ", .{path});
+    try testing.expect(std.mem.startsWith(u8, errors.written(), expected_start));
+}
+
+test "takeUpdateLock passes on a failure other than the lock being held" {
+    const io = testing.io;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+
+    try testing.expectError(error.FileNotFound, cache_store.takeUpdateLock(io, try temporary.join(allocator, "missing/thing.json.lock")));
+}
+
+test "updateJsonFile says so when it cannot make the directory for the file" {
+    const io = testing.io;
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+
+    try temporary.write(io, testing.allocator, "blocker", "");
+    const path = try temporary.join(allocator, "blocker/inner/data.json");
+
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "a"), addField, &errors.writer));
+    const expected_start = try std.fmt.allocPrint(allocator, "Failed to create the directory for \"{s}\": ", .{path});
+    try testing.expect(std.mem.startsWith(u8, errors.written(), expected_start));
+}

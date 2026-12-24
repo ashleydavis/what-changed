@@ -277,3 +277,44 @@ test "baselineReset writes an empty baseline rather than deleting the file" {
     try testing.expectEqual(@as(usize, 0), loaded.targets.count());
     try testing.expectEqual(@as(usize, 0), loaded.files.count());
 }
+
+test "__applyCapture merges the capture into what the file holds" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const current = try baseline_store.baselineToValue(allocator, &.{
+        .targets = try baselinesFor(allocator, &.{
+            .{ "unit", &.{.{ "src/a.ts", "old" }} },
+            .{ "docs", &.{.{ "docs/g.md", "kept" }} },
+        }),
+        .files = try file_hashes_test.fromPairs(allocator, &.{.{ "src/a.ts", "old" }}),
+    });
+
+    const captured = try baselinesFor(allocator, &.{.{ "unit", &.{.{ "src/a.ts", "new" }} }});
+    const merged = try baseline_store.__applyCapture(.{
+        .captured = &captured,
+        .files = try file_hashes_test.fromPairs(allocator, &.{.{ "src/a.ts", "new" }}),
+    }, allocator, current);
+
+    const baseline = try baseline_store.toBaseline(allocator, merged);
+    try testing.expectEqualStrings("new", baseline.targets.get("unit").?.get("src/a.ts").?);
+    try testing.expectEqualStrings("kept", baseline.targets.get("docs").?.get("docs/g.md").?);
+    try testing.expectEqualStrings("new", baseline.files.get("src/a.ts").?);
+}
+
+test "__applyCapture starts from nothing when the file held nothing" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    const captured = try baselinesFor(allocator, &.{.{ "unit", &.{.{ "src/a.ts", "new" }} }});
+    const merged = try baseline_store.__applyCapture(.{
+        .captured = &captured,
+        .files = try file_hashes_test.fromPairs(allocator, &.{.{ "src/a.ts", "new" }}),
+    }, allocator, .null);
+
+    const baseline = try baseline_store.toBaseline(allocator, merged);
+    try testing.expectEqual(@as(usize, 1), baseline.targets.count());
+    try testing.expectEqualStrings("new", baseline.targets.get("unit").?.get("src/a.ts").?);
+}

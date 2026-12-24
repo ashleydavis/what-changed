@@ -281,7 +281,7 @@ pub fn updateJsonFile(
     // still gets to say it failed. Under a `defer` it could not: a `defer` runs after the last
     // statement that could report anything.
     //
-    const changed = changeJsonFile(io, allocator, path, change, mutate, stderr);
+    const changed = __changeJsonFile(io, allocator, path, change, mutate, stderr);
 
     releaseUpdateLock(io, lock_path) catch |err| {
         //
@@ -306,7 +306,7 @@ pub fn updateJsonFile(
 //
 // Split out of `updateJsonFile` only so the release can be a statement rather than a `defer`.
 //
-fn changeJsonFile(
+pub fn __changeJsonFile(
     io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
