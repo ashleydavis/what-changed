@@ -8,34 +8,34 @@ const harness = @import("test/harness.zig");
 const ONE_TARGET_CONFIG = "targets:\n  - name: unit\n    paths:\n      - src\n";
 
 test "resolveCacheDir resolves the config's path against the config's directory" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", "cacheDir: tmp/hashes\ntargets:\n  - name: unit\n    paths:\n      - src\n");
+    try scenario.write(testing.io, "what-changed.yaml", "cacheDir: tmp/hashes\ntargets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const directory = try cache.resolveCacheDir(&context, .{});
     try testing.expect(std.mem.endsWith(u8, directory, "/tmp/hashes"));
     try testing.expect(std.mem.startsWith(u8, directory, scenario.temporary.path));
 }
 
 test "resolveCacheDir falls back to the default location" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", ONE_TARGET_CONFIG);
+    try scenario.write(testing.io, "what-changed.yaml", ONE_TARGET_CONFIG);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expect(std.mem.endsWith(u8, try cache.resolveCacheDir(&context, .{}), "/.what-changed/cache"));
 }
 
 test "cacheShowCommand says where the cache is and how much is in it" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try cache.cacheCaptureCommand(&context, .{});
     scenario.clear();
 
@@ -46,23 +46,23 @@ test "cacheShowCommand says where the cache is and how much is in it" {
 }
 
 test "cacheShowCommand reports an empty cache rather than failing" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", ONE_TARGET_CONFIG);
+    try scenario.write(testing.io, "what-changed.yaml", ONE_TARGET_CONFIG);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try cache.cacheShowCommand(&context, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "0 file hash(es) cached.") != null);
 }
 
 test "cacheShowCommand renders json when asked" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try cache.cacheCaptureCommand(&context, .{});
     scenario.clear();
 
@@ -72,23 +72,23 @@ test "cacheShowCommand renders json when asked" {
 }
 
 test "cacheCaptureCommand stores the hashes and says how many" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expectEqual(@as(u8, 0), try cache.cacheCaptureCommand(&context, .{}));
     try testing.expectEqualStrings("Cache captured. 2 file hash(es) stored. The baseline is untouched.\n", scenario.printed());
 }
 
 test "cacheResetCommand empties the cache and leaves the baseline alone" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try wc.run.runBaseline(&context, .{}, &.{});
     _ = try cache.cacheCaptureCommand(&context, .{});
     scenario.clear();
@@ -110,27 +110,27 @@ test "cacheResetCommand empties the cache and leaves the baseline alone" {
 }
 
 test "cacheReset cannot reach the baseline, because they are different directories" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try wc.run.runBaseline(&context, .{}, &.{});
     _ = try cache.cacheResetCommand(&context, .{});
 
     //
     // The cache is under its own subdirectory precisely so this can never go wrong.
     //
-    try testing.expect(scenario.temporary.has(".what-changed/baseline.json"));
-    try testing.expect(scenario.temporary.has(".what-changed/cache/file-hashes.json"));
+    try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, ".what-changed/baseline.json"));
+    try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, ".what-changed/cache/file-hashes.json"));
 }
 
 test "cacheCommand declares capture, reset and show, with capture's alias" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = cache.cacheCommand(&context);
 
     try testing.expectEqualStrings("cache", command.command_name);
@@ -142,12 +142,12 @@ test "cacheCommand declares capture, reset and show, with capture's alias" {
 }
 
 test "cache capture runs through the parser" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = cache.cacheCommand(&context);
 
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());

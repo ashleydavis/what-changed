@@ -141,8 +141,8 @@ pub fn buildFileTree(io: std.Io, allocator: std.mem.Allocator, root_dir: []const
 //
 //
 pub fn benchmarkSize(io: std.Io, allocator: std.mem.Allocator, file_count: usize) !bool {
-    var temporary = try wc.files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try wc.files.TemporaryDir.create(io, allocator);
+    defer temporary.destroy(io, allocator);
 
     var within_budget = true;
 

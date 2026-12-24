@@ -47,7 +47,6 @@ fn failingLister(io: std.Io, environ: *const std.process.Environ.Map, allocator:
 //
 const Harness = struct {
     arena: std.heap.ArenaAllocator,
-    test_io: files.TestIo,
     temporary: files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
     out: Output,
@@ -60,21 +59,20 @@ const Harness = struct {
     environ: std.process.Environ.Map,
 
     //
-    // Heap allocated, because the `Io` handed out points back at the `TestIo` inside this struct and
-    // a copy of the struct would leave that pointer aimed at the wrong place.
+    // Heap allocated, because `out` points at the writer inside `captured` and a copy of the struct
+    // would leave that pointer aimed at the wrong place.
     //
-    fn create() !*Harness {
+    fn create(io: std.Io) !*Harness {
         const harness = try testing.allocator.create(Harness);
         harness.* = .{
             .arena = std.heap.ArenaAllocator.init(testing.allocator),
-            .test_io = .init(),
             .temporary = undefined,
             .captured = undefined,
             .out = undefined,
             .fail = undefined,
             .environ = undefined,
         };
-        harness.temporary = try files.TemporaryDir.create(harness.test_io.io());
+        harness.temporary = try files.TemporaryDir.create(io, std.testing.allocator);
         harness.environ = std.process.Environ.Map.init(harness.arena.allocator());
         harness.captured = std.Io.Writer.Allocating.init(harness.arena.allocator());
         harness.out = .{ .writer = &harness.captured.writer };
@@ -82,18 +80,10 @@ const Harness = struct {
         return harness;
     }
 
-    fn destroy(self: *Harness) void {
-        self.temporary.destroy();
-        self.test_io.deinit();
+    fn destroy(self: *Harness, io: std.Io) void {
+        self.temporary.destroy(io, std.testing.allocator);
         self.arena.deinit();
         testing.allocator.destroy(self);
-    }
-
-    //
-    // The `Io` everything this test does goes through.
-    //
-    fn io(self: *Harness) std.Io {
-        return self.test_io.io();
     }
 
     fn allocator(self: *Harness) std.mem.Allocator {
@@ -103,12 +93,12 @@ const Harness = struct {
     //
     // Writes a config and the files it describes, and points the fake lister at them.
     //
-    fn project(self: *Harness, config_text: []const u8, tree: []const struct { []const u8, []const u8 }) !void {
-        try self.temporary.write("what-changed.yaml", config_text);
+    fn project(self: *Harness, io: std.Io, config_text: []const u8, tree: []const struct { []const u8, []const u8 }) !void {
+        try self.temporary.write(io, std.testing.allocator, "what-changed.yaml", config_text);
 
         var paths: std.ArrayList([]const u8) = .empty;
         for (tree) |entry| {
-            try self.temporary.write(entry[0], entry[1]);
+            try self.temporary.write(io, std.testing.allocator, entry[0], entry[1]);
             try paths.append(self.allocator(), entry[0]);
         }
         fake_file_list = try paths.toOwnedSlice(self.allocator());
@@ -117,10 +107,10 @@ const Harness = struct {
     //
     // The context a run is driven with.
     //
-    fn context(self: *Harness, platform: []const u8) run.Context {
+    fn context(self: *Harness, io: std.Io, platform: []const u8) run.Context {
         return .{
             .allocator = self.allocator(),
-            .io = self.io(),
+            .io = io,
             .environ = &self.environ,
             .cwd = self.temporary.path,
             .list_files = fakeLister,
@@ -163,15 +153,15 @@ const TWO_TARGET_CONFIG =
 ;
 
 test "report with no baseline says so and still lists every file" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "original source" },
         .{ "documentation/guide.txt", "original docs" },
     });
 
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
     try testing.expectEqual(@as(u8, 0), try run.compareFileTree(&context, .{ .options = .{}, .mode = .summary }));
 
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "No baseline recorded yet, so every file counts as new.") != null);
@@ -184,11 +174,11 @@ test "report with no baseline says so and still lists every file" {
 }
 
 test "report says nothing changed straight after a capture" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "original" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "original" }});
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
     harness.clear();
@@ -198,17 +188,17 @@ test "report says nothing changed straight after a capture" {
 }
 
 test "report puts an edit under the target that watches it and not the other" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "original" },
         .{ "documentation/guide.txt", "docs" },
     });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/a.ts", "edited");
+    try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
     harness.clear();
 
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .summary });
@@ -218,17 +208,17 @@ test "report puts an edit under the target that watches it and not the other" {
 }
 
 test "report never mentions a file with an ignored extension" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "source" },
         .{ "src/notes.md", "notes" },
     });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/notes.md", "edited notes");
+    try harness.temporary.write(testing.io, testing.allocator, "src/notes.md", "edited notes");
     harness.clear();
 
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .summary });
@@ -237,14 +227,14 @@ test "report never mentions a file with an ignored extension" {
 }
 
 test "report calls out a changed file no target watches" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "source" },
         .{ "stray/thing.ts", "stray" },
     });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "Watched by no target") != null);
@@ -252,14 +242,14 @@ test "report calls out a changed file no target watches" {
 }
 
 test "report in files mode lists the changes flat, without grouping them" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/a.ts", "edited");
+    try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
     harness.clear();
 
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .files });
@@ -269,17 +259,17 @@ test "report in files mode lists the changes flat, without grouping them" {
 }
 
 test "report in targets mode prints one affected name per line and nothing else" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "source" },
         .{ "documentation/guide.txt", "docs" },
     });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/a.ts", "edited");
+    try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
     harness.clear();
 
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .targets });
@@ -287,11 +277,11 @@ test "report in targets mode prints one affected name per line and nothing else"
 }
 
 test "report in targets mode prints nothing when nothing changed" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
     harness.clear();
@@ -301,14 +291,14 @@ test "report in targets mode prints nothing when nothing changed" {
 }
 
 test "reporting is not destructive: a second look reports the same change" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/a.ts", "edited");
+    try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
 
     harness.clear();
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .targets });
@@ -320,14 +310,14 @@ test "reporting is not destructive: a second look reports the same change" {
 }
 
 test "report renders json and yaml from the same comparison" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/a.ts", "edited");
+    try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
 
     harness.clear();
     _ = try run.compareFileTree(&context, .{ .options = .{ .output = "json" }, .mode = .files });
@@ -342,21 +332,21 @@ test "report renders json and yaml from the same comparison" {
 }
 
 test "report refuses an unknown output format" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{ .output = "xml" }, .mode = .files }));
     try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "Unknown --output format") != null);
 }
 
 test "report says wrong-platform rather than unchanged, and json records it" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(
+    try harness.project(testing.io, 
         \\targets:
         \\  - name: here-only
         \\    paths:
@@ -370,10 +360,10 @@ test "report says wrong-platform rather than unchanged, and json records it" {
         \\    platforms:
         \\      - darwin
     , &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/a.ts", "edited");
+    try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
 
     harness.clear();
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .summary });
@@ -397,35 +387,35 @@ test "report says wrong-platform rather than unchanged, and json records it" {
 }
 
 test "report reads the config named on the command line" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    try harness.temporary.write("other.yaml", "targets:\n  - name: other\n    paths:\n      - src\n");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    try harness.temporary.write(testing.io, testing.allocator, "other.yaml", "targets:\n  - name: other\n    paths:\n      - src\n");
 
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
     _ = try run.compareFileTree(&context, .{ .options = .{ .config = "other.yaml" }, .mode = .targets });
     try testing.expectEqualStrings("other\n", harness.printed());
 }
 
 test "report fails and names the config that is not there" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{ .config = "definitely-not-here.yaml" }, .mode = .summary }));
     try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "definitely-not-here.yaml") != null);
 }
 
 test "report passes on the file lister's failure" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{});
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{});
 
-    var context = harness.context("linux");
+    var context = harness.context(testing.io, "linux");
     context.list_files = failingLister;
 
     try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{}, .mode = .summary }));
@@ -433,11 +423,11 @@ test "report passes on the file lister's failure" {
 }
 
 test "report does not read a file twice when the cache is warm" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.compareFileTree(&context, .{ .options = .{}, .mode = .targets });
 
@@ -445,41 +435,41 @@ test "report does not read a file twice when the cache is warm" {
     // The cache is written by every run, so the second one finds an entry whose mtime and size still
     // match and answers from it.
     //
-    var cache = try cache_store.loadCache(harness.io(), harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/cache"));
+    var cache = try cache_store.loadCache(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/cache"));
     try testing.expectEqual(@as(usize, 1), cache.file_hashes.count());
     try testing.expectEqual(@as(u64, 6), cache.file_hashes.get("src/a.ts").?.size);
 }
 
 test "runBaseline captures every target when none is named" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "source" },
         .{ "documentation/guide.txt", "docs" },
     });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     try testing.expectEqual(@as(u8, 0), try run.runBaseline(&context, .{}, &.{}));
     try testing.expectEqualStrings("Captured the baseline for 2 target(s): unit, documentation.\n", harness.printed());
 
-    var baseline = (try baseline_store.loadBaseline(harness.io(), harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
+    var baseline = (try baseline_store.loadBaseline(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
     try testing.expectEqual(@as(usize, 2), baseline.targets.count());
 }
 
 test "runBaseline captures only the named target and leaves the others affected" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "source" },
         .{ "documentation/guide.txt", "docs" },
     });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
-    try harness.temporary.write("src/a.ts", "changed for both");
-    try harness.temporary.write("documentation/guide.txt", "changed for both");
+    try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "changed for both");
+    try harness.temporary.write(testing.io, testing.allocator, "documentation/guide.txt", "changed for both");
 
     harness.clear();
     _ = try run.runBaseline(&context, .{}, &.{"unit"});
@@ -495,11 +485,11 @@ test "runBaseline captures only the named target and leaves the others affected"
 }
 
 test "runBaseline refuses an unknown target name and names the known ones" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     try testing.expectError(error.Failed, run.runBaseline(&context, .{}, &.{"nosuchtarget"}));
     try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "\"nosuchtarget\" is not a target in") != null);
@@ -507,11 +497,11 @@ test "runBaseline refuses an unknown target name and names the known ones" {
 }
 
 test "runBaseline records nothing at all when one of the names is unknown" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     try testing.expectError(error.Failed, run.runBaseline(&context, .{}, &.{ "unit", "nosuchtarget" }));
 
@@ -519,24 +509,24 @@ test "runBaseline records nothing at all when one of the names is unknown" {
     // Refused as a whole rather than partly applied. A capture that recorded "unit" and then failed
     // would leave the caller believing nothing had been recorded when something had.
     //
-    var baseline = (try baseline_store.loadBaseline(harness.io(), harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
+    var baseline = (try baseline_store.loadBaseline(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
     try testing.expectEqual(@as(usize, 0), baseline.targets.count());
 }
 
 test "runBaseline records only what each target watches" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "source" },
         .{ "documentation/guide.txt", "docs" },
         .{ "stray/x.ts", "stray" },
     });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
 
-    var baseline = (try baseline_store.loadBaseline(harness.io(), harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
+    var baseline = (try baseline_store.loadBaseline(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
     try testing.expectEqual(@as(usize, 1), baseline.targets.get("unit").?.count());
     try testing.expect(baseline.targets.get("unit").?.get("stray/x.ts") == null);
 
@@ -547,16 +537,16 @@ test "runBaseline records only what each target watches" {
 }
 
 test "runCacheCapture stores the hashes and touches no baseline" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{ .{ "src/a.ts", "source" }, .{ "documentation/guide.txt", "docs" } });
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{ .{ "src/a.ts", "source" }, .{ "documentation/guide.txt", "docs" } });
+    const context = harness.context(testing.io, "linux");
 
     try testing.expectEqual(@as(u8, 0), try run.runCacheCapture(&context, .{}));
     try testing.expectEqualStrings("Cache captured. 2 file hash(es) stored. The baseline is untouched.\n", harness.printed());
 
-    var cache = try cache_store.loadCache(harness.io(), harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/cache"));
+    var cache = try cache_store.loadCache(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/cache"));
     try testing.expectEqual(@as(usize, 2), cache.file_hashes.count());
 
     //
@@ -569,10 +559,10 @@ test "runCacheCapture stores the hashes and touches no baseline" {
 }
 
 test "listTargets names every runnable target whatever has changed" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(
+    try harness.project(testing.io, 
         \\targets:
         \\  - name: unit
         \\    paths:
@@ -588,7 +578,7 @@ test "listTargets names every runnable target whatever has changed" {
         \\    platforms:
         \\      - darwin
     , &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
     harness.clear();
@@ -605,11 +595,11 @@ test "listTargets names every runnable target whatever has changed" {
 }
 
 test "listTargets renders json when asked" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
-    const context = harness.context("linux");
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.listTargets(&context, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "\"targets\"") != null);
@@ -617,12 +607,12 @@ test "listTargets renders json when asked" {
 }
 
 test "listTargets needs neither a baseline nor a file listing" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
-    try harness.project(TWO_TARGET_CONFIG, &.{});
+    try harness.project(testing.io, TWO_TARGET_CONFIG, &.{});
 
-    var context = harness.context("linux");
+    var context = harness.context(testing.io, "linux");
     context.list_files = failingLister;
 
     //
@@ -766,24 +756,24 @@ test "filterIgnoredFileHashes keeps only what is not ignored" {
 }
 
 test "adding an ignored extension does not read as a pile of deletions" {
-    var harness = try Harness.create();
-    defer harness.destroy();
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
 
     //
     // Captured with markdown watched, then read back with markdown ignored. Without filtering the
     // baseline the same way as the file list, every recorded .md file would be reported as deleted.
     //
-    try harness.project(
+    try harness.project(testing.io, 
         \\targets:
         \\  - name: unit
         \\    paths:
         \\      - src
     , &.{ .{ "src/a.ts", "source" }, .{ "src/notes.md", "notes" } });
-    const context = harness.context("linux");
+    const context = harness.context(testing.io, "linux");
 
     _ = try run.runBaseline(&context, .{}, &.{});
 
-    try harness.temporary.write("what-changed.yaml",
+    try harness.temporary.write(testing.io, testing.allocator, "what-changed.yaml",
         \\ignore:
         \\  - .md
         \\

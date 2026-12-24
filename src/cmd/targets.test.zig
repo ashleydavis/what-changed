@@ -16,17 +16,17 @@ const TWO_TARGET_CONFIG =
 ;
 
 test "targetsCommand names only the affected targets" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(TWO_TARGET_CONFIG, &.{
+    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "one" },
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try wc.run.runBaseline(&context, .{}, &.{});
-    try scenario.write("src/a.ts", "edited");
+    try scenario.write(testing.io, "src/a.ts", "edited");
     scenario.clear();
 
     try testing.expectEqual(@as(u8, 0), try targets.targetsCommand(&context, .{}));
@@ -34,12 +34,12 @@ test "targetsCommand names only the affected targets" {
 }
 
 test "targetsListCommand names every runnable target whatever has changed" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try wc.run.runBaseline(&context, .{}, &.{});
 
     scenario.clear();
@@ -52,10 +52,10 @@ test "targetsListCommand names every runnable target whatever has changed" {
 }
 
 test "targetsListCommand excludes a target that cannot run here" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(
+    try scenario.project(testing.io, 
         \\targets:
         \\  - name: here-only
         \\    paths:
@@ -69,16 +69,16 @@ test "targetsListCommand excludes a target that cannot run here" {
         \\      - darwin
     , &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try targets.targetsListCommand(&context, .{});
     try testing.expectEqualStrings("here-only\n", scenario.printed());
 }
 
 test "buildTargetsCommand declares the list subcommand and turns positional options on" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = targets.buildTargetsCommand(&context);
 
     try testing.expectEqualStrings("targets", command.command_name);
@@ -88,12 +88,12 @@ test "buildTargetsCommand declares the list subcommand and turns positional opti
 }
 
 test "--output after list reaches the subcommand rather than its parent" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = targets.buildTargetsCommand(&context);
 
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());

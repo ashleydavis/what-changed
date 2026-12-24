@@ -6,47 +6,47 @@ const harness = @import("test/harness.zig");
 const wc = @import("what-changed");
 
 test "resolveBaselinePath resolves the config's path against the config's directory" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", "baselinePath: recorded/base.json\ntargets:\n  - name: unit\n    paths:\n      - src\n");
+    try scenario.write(testing.io, "what-changed.yaml", "baselinePath: recorded/base.json\ntargets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const path = try baseline.resolveBaselinePath(&context, .{});
     try testing.expect(std.mem.endsWith(u8, path, "/recorded/base.json"));
     try testing.expect(std.mem.startsWith(u8, path, scenario.temporary.path));
 }
 
 test "resolveBaselinePath falls back to the default location" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
+    try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expect(std.mem.endsWith(u8, try baseline.resolveBaselinePath(&context, .{}), "/.what-changed/baseline.json"));
 }
 
 test "baselineShowCommand says nothing is captured when nothing is" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
+    try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expectEqual(@as(u8, 0), try baseline.baselineShowCommand(&context, .{}));
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "Baseline file: ") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "No target has been captured yet") != null);
 }
 
 test "baselineShowCommand says a damaged baseline is there rather than never captured" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
-    try scenario.write(".what-changed/baseline.json", "{ not json");
+    try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
+    try scenario.write(testing.io, ".what-changed/baseline.json", "{ not json");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expectEqual(@as(u8, 0), try baseline.baselineShowCommand(&context, .{}));
 
     //
@@ -58,25 +58,25 @@ test "baselineShowCommand says a damaged baseline is there rather than never cap
 }
 
 test "baselineShowCommand says a baseline holding the wrong kind of JSON is there" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
-    try scenario.write(".what-changed/baseline.json", "[1, 2]");
+    try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
+    try scenario.write(testing.io, ".what-changed/baseline.json", "[1, 2]");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try baseline.baselineShowCommand(&context, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "The file is there and does not hold a JSON object.") != null);
 }
 
 test "baselineShowCommand reports the file's status in json" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.write("what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
-    try scenario.write(".what-changed/baseline.json", "{ not json");
+    try scenario.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
+    try scenario.write(testing.io, ".what-changed/baseline.json", "{ not json");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try baseline.baselineShowCommand(&context, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"status\": \"notJson\"") != null);
 
@@ -86,26 +86,26 @@ test "baselineShowCommand reports the file's status in json" {
     // A project that has captured nothing reports "absent", so a script can tell the two apart the
     // same way the text output does.
     //
-    var fresh = try harness.Scenario.create();
-    defer fresh.destroy();
-    try fresh.write("what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
+    var fresh = try harness.Scenario.create(testing.io);
+    defer fresh.destroy(testing.io);
+    try fresh.write(testing.io, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
-    const fresh_context = fresh.context();
+    const fresh_context = fresh.context(testing.io);
     _ = try baseline.baselineShowCommand(&fresh_context, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, fresh.printed(), "\"status\": \"absent\"") != null);
 }
 
 test "baselineShowCommand counts each captured target, in name order" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n  - name: docs\n    paths:\n      - documentation\n", &.{
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n  - name: docs\n    paths:\n      - documentation\n", &.{
         .{ "src/a.ts", "one" },
         .{ "src/b.ts", "two" },
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try baseline.baselineSetCommand(&context, .{}, &.{});
     scenario.clear();
 
@@ -116,12 +116,12 @@ test "baselineShowCommand counts each captured target, in name order" {
 }
 
 test "baselineShowCommand renders json when asked" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try baseline.baselineSetCommand(&context, .{}, &.{});
     scenario.clear();
 
@@ -132,12 +132,12 @@ test "baselineShowCommand renders json when asked" {
 }
 
 test "baselineResetCommand empties the baseline and says so" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try baseline.baselineSetCommand(&context, .{}, &.{});
     scenario.clear();
 
@@ -150,40 +150,40 @@ test "baselineResetCommand empties the baseline and says so" {
 }
 
 test "baselineResetCommand leaves the file behind rather than deleting it" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try baseline.baselineResetCommand(&context, .{});
 
     //
     // Written rather than deleted, for the same reason the cache reset writes: a delete of a
     // computed path can take something real with it if the path is ever wrong.
     //
-    try testing.expect(scenario.temporary.has(".what-changed/baseline.json"));
+    try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, ".what-changed/baseline.json"));
 }
 
 test "baselineSetCommand hands the names through to the run" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n  - name: docs\n    paths:\n      - documentation\n", &.{
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n  - name: docs\n    paths:\n      - documentation\n", &.{
         .{ "src/a.ts", "one" },
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try baseline.baselineSetCommand(&context, .{}, &.{"unit"});
     try testing.expectEqualStrings("Captured the baseline for 1 target(s): unit.\n", scenario.printed());
 }
 
 test "baselineCommand declares capture, reset and show, with capture's aliases" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = baseline.baselineCommand(&context);
 
     try testing.expectEqualStrings("baseline", command.command_name);
@@ -203,15 +203,15 @@ test "baselineCommand declares capture, reset and show, with capture's aliases" 
 }
 
 test "baseline capture takes its target names through the parser" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n  - name: docs\n    paths:\n      - documentation\n", &.{
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n  - name: docs\n    paths:\n      - documentation\n", &.{
         .{ "src/a.ts", "one" },
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = baseline.baselineCommand(&context);
 
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());
@@ -222,10 +222,10 @@ test "baseline capture takes its target names through the parser" {
 }
 
 test "the capture help warns against capturing a suite that did not run" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = baseline.baselineCommand(&context);
     const help = try commander.renderHelp(scenario.allocator(), command.findSubcommand("capture").?);
 

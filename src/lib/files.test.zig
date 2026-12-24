@@ -61,30 +61,15 @@ test "describeOperation reads as one whole message" {
     );
 }
 
-test "each TestIo is its own implementation" {
-    //
-    // The point of a test making its own: two of them are two separate implementations, so nothing
-    // one test does to its `Io` can be seen by another.
-    //
-    var first = files.TestIo.init();
-    defer first.deinit();
-    var second = files.TestIo.init();
-    defer second.deinit();
-
-    try testing.expect(first.io().userdata != second.io().userdata);
-}
-
 test "readFile and writeFile round trip a file" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     const path = try temporary.join(allocator, "nested/file.txt");
     try files.makeParentDir(io, path);
@@ -93,92 +78,82 @@ test "readFile and writeFile round trip a file" {
 }
 
 test "fileExists answers for a file that is there and one that is not" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
-    try temporary.write("here.txt", "x");
+    try temporary.write(io, testing.allocator, "here.txt", "x");
     try testing.expect(files.fileExists(io, try temporary.join(allocator, "here.txt")));
     try testing.expect(!files.fileExists(io, try temporary.join(allocator, "gone.txt")));
 }
 
 test "readFile reports a missing file rather than returning nothing" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     try testing.expectError(error.FileNotFound, files.readFile(io, allocator, try temporary.join(allocator, "gone.txt")));
 }
 
 test "makeDirPath creates every directory in the path" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     const deep = try temporary.join(allocator, "a/b/c");
     try files.makeDirPath(io, deep);
     try files.makeDirPath(io, deep); // Doing it twice is not an error.
 
     try files.writeFile(io, try temporary.join(allocator, "a/b/c/file.txt"), "x");
-    try testing.expect(temporary.has("a/b/c/file.txt"));
+    try testing.expect(try temporary.has(io, testing.allocator, "a/b/c/file.txt"));
 }
 
 test "renameFile moves a file over whatever was there" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
-    try temporary.write("from.txt", "new");
-    try temporary.write("to.txt", "old");
+    try temporary.write(io, testing.allocator, "from.txt", "new");
+    try temporary.write(io, testing.allocator, "to.txt", "old");
     try files.renameFile(io, try temporary.join(allocator, "from.txt"), try temporary.join(allocator, "to.txt"));
 
-    try testing.expectEqualStrings("new", try temporary.read(allocator, "to.txt"));
-    try testing.expect(!temporary.has("from.txt"));
+    try testing.expectEqualStrings("new", try temporary.read(io, allocator, "to.txt"));
+    try testing.expect(!try temporary.has(io, testing.allocator, "from.txt"));
 }
 
 test "removeFile deletes a file and reports a missing one" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
-    try temporary.write("gone.txt", "x");
+    try temporary.write(io, testing.allocator, "gone.txt", "x");
     try files.removeFile(io, try temporary.join(allocator, "gone.txt"));
-    try testing.expect(!temporary.has("gone.txt"));
+    try testing.expect(!try temporary.has(io, testing.allocator, "gone.txt"));
 
     //
     // The caller decides what a missing file means. `clearAbandonedLock` shrugs at it and
@@ -188,16 +163,14 @@ test "removeFile deletes a file and reports a missing one" {
 }
 
 test "createFileExclusive lets exactly one caller win" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const lock_path = try temporary.join(allocator, "thing.lock");
 
     try files.createFileExclusive(io, lock_path);
@@ -213,18 +186,16 @@ test "createFileExclusive lets exactly one caller win" {
 }
 
 test "statFile reads the size and a plausible modification time" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
-    try temporary.write("sized.txt", "12345");
+    try temporary.write(io, testing.allocator, "sized.txt", "12345");
     const stat = try files.statFile(io, try temporary.join(allocator, "sized.txt"));
 
     try testing.expectEqual(@as(u64, 5), stat.size);
@@ -236,17 +207,15 @@ test "statFile reads the size and a plausible modification time" {
 }
 
 test "openFile and fileReader stream a file's bytes" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("streamed.txt", "abcdefghij");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "streamed.txt", "abcdefghij");
 
     const file = try files.openFile(io, try temporary.join(allocator, "streamed.txt"));
     defer files.closeFile(io, file);
@@ -265,25 +234,83 @@ test "openFile and fileReader stream a file's bytes" {
 }
 
 test "nowMs reads a real wall-clock time" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-
-    try testing.expect(files.nowMs(test_io.io()) > 1_600_000_000_000.0);
+    try testing.expect(files.nowMs(testing.io) > 1_600_000_000_000.0);
 }
 
 test "TemporaryDir gives each caller its own directory" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
-    var first = try files.TemporaryDir.create(io);
-    defer first.destroy();
-    var second = try files.TemporaryDir.create(io);
-    defer second.destroy();
+    var first = try files.TemporaryDir.create(io, testing.allocator);
+    defer first.destroy(io, testing.allocator);
+    var second = try files.TemporaryDir.create(io, testing.allocator);
+    defer second.destroy(io, testing.allocator);
 
     try testing.expect(!std.mem.eql(u8, first.path, second.path));
 
-    try first.write("only-here.txt", "x");
-    try testing.expect(first.has("only-here.txt"));
-    try testing.expect(!second.has("only-here.txt"));
+    try first.write(io, testing.allocator, "only-here.txt", "x");
+    try testing.expect(try first.has(io, testing.allocator, "only-here.txt"));
+    try testing.expect(!try second.has(io, testing.allocator, "only-here.txt"));
+}
+
+test "TemporaryDir writes, reads and finds a file whose path is longer than 512 bytes" {
+    const io = testing.io;
+
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+
+    const directory_name = "d" ** 200;
+    const sub_path = directory_name ++ "/" ++ directory_name ++ "/" ++ directory_name ++ "/a.txt";
+    try testing.expect(temporary.path.len + 1 + sub_path.len > 512);
+
+    try temporary.write(io, testing.allocator, sub_path, "long");
+    try testing.expect(try temporary.has(io, testing.allocator, sub_path));
+
+    const contents = try temporary.read(io, testing.allocator, sub_path);
+    defer testing.allocator.free(contents);
+
+    try testing.expectEqualStrings("long", contents);
+}
+
+//
+// Writes, finds and reads one file, so every allocation the three make can be failed in turn.
+//
+pub fn write_has_and_read(
+    gpa: std.mem.Allocator,
+    io: std.Io,
+    temporary: *const files.TemporaryDir,
+) !void {
+    try temporary.write(io, gpa, "failing/file.txt", "contents");
+    try testing.expect(try temporary.has(io, gpa, "failing/file.txt"));
+
+    const contents = try temporary.read(io, gpa, "failing/file.txt");
+    defer gpa.free(contents);
+
+    try testing.expectEqualStrings("contents", contents);
+}
+
+test "TemporaryDir write, has and read free everything when an allocation fails" {
+    const io = testing.io;
+
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+
+    try testing.checkAllAllocationFailures(
+        testing.allocator,
+        write_has_and_read,
+        .{ io, &temporary },
+    );
+}
+
+//
+// Makes and removes one directory, so every allocation `create` makes can be failed in turn.
+//
+pub fn create_and_destroy(gpa: std.mem.Allocator, io: std.Io) !void {
+    var temporary = try files.TemporaryDir.create(io, gpa);
+    defer temporary.destroy(io, gpa);
+
+    try testing.expect(std.mem.startsWith(u8, temporary.path, "/tmp/what-changed-test-"));
+}
+
+test "TemporaryDir create frees its path when an allocation fails" {
+    try testing.checkAllAllocationFailures(testing.allocator, create_and_destroy, .{testing.io});
 }

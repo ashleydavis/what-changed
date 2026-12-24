@@ -44,7 +44,6 @@ pub fn listFromScenario(io: std.Io, environ: *const std.process.Environ.Map, all
 //
 pub const Scenario = struct {
     arena: std.heap.ArenaAllocator,
-    test_io: wc.files.TestIo,
     temporary: wc.files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
     out: Output,
@@ -59,18 +58,17 @@ pub const Scenario = struct {
     //
     // Makes an empty project in a throwaway directory.
     //
-    pub fn create() !*Scenario {
+    pub fn create(io: std.Io) !*Scenario {
         const scenario = try std.testing.allocator.create(Scenario);
         scenario.* = .{
             .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
-            .test_io = .init(),
             .temporary = undefined,
             .captured = undefined,
             .out = undefined,
             .fail = undefined,
             .environ = undefined,
         };
-        scenario.temporary = try wc.files.TemporaryDir.create(scenario.test_io.io());
+        scenario.temporary = try wc.files.TemporaryDir.create(io, std.testing.allocator);
         scenario.environ = std.process.Environ.Map.init(scenario.arena.allocator());
         scenario.captured = std.Io.Writer.Allocating.init(scenario.arena.allocator());
         scenario.out = .{ .writer = &scenario.captured.writer };
@@ -82,9 +80,8 @@ pub const Scenario = struct {
     //
     // Removes the project and everything allocated for it.
     //
-    pub fn destroy(self: *Scenario) void {
-        self.temporary.destroy();
-        self.test_io.deinit();
+    pub fn destroy(self: *Scenario, io: std.Io) void {
+        self.temporary.destroy(io, std.testing.allocator);
         self.arena.deinit();
         std.testing.allocator.destroy(self);
     }
@@ -97,28 +94,21 @@ pub const Scenario = struct {
     }
 
     //
-    // The `Io` everything this scenario does goes through, which is its own and no other test's.
-    //
-    pub fn io(self: *Scenario) std.Io {
-        return self.test_io.io();
-    }
-
-    //
     // Writes one file into the project, without adding it to the file list.
     //
-    pub fn write(self: *Scenario, sub_path: []const u8, contents: []const u8) !void {
-        try self.temporary.write(sub_path, contents);
+    pub fn write(self: *Scenario, io: std.Io, sub_path: []const u8, contents: []const u8) !void {
+        try self.temporary.write(io, std.testing.allocator, sub_path, contents);
     }
 
     //
     // Writes a config and the files it describes, and points the lister at them.
     //
-    pub fn project(self: *Scenario, config_text: []const u8, tree: []const struct { []const u8, []const u8 }) !void {
-        try self.temporary.write("what-changed.yaml", config_text);
+    pub fn project(self: *Scenario, io: std.Io, config_text: []const u8, tree: []const struct { []const u8, []const u8 }) !void {
+        try self.temporary.write(io, std.testing.allocator, "what-changed.yaml", config_text);
 
         var paths: std.ArrayList([]const u8) = .empty;
         for (tree) |entry| {
-            try self.temporary.write(entry[0], entry[1]);
+            try self.temporary.write(io, std.testing.allocator, entry[0], entry[1]);
             try paths.append(self.allocator(), entry[0]);
         }
         file_list = try paths.toOwnedSlice(self.allocator());
@@ -128,17 +118,17 @@ pub const Scenario = struct {
     // The context a command is driven with, reporting the platform as Linux unless a test says
     // otherwise.
     //
-    pub fn context(self: *Scenario) Context {
-        return self.contextOn("linux");
+    pub fn context(self: *Scenario, io: std.Io) Context {
+        return self.contextOn(io, "linux");
     }
 
     //
     // The context a command is driven with, on a chosen platform.
     //
-    pub fn contextOn(self: *Scenario, platform: []const u8) Context {
+    pub fn contextOn(self: *Scenario, io: std.Io, platform: []const u8) Context {
         return .{
             .allocator = self.allocator(),
-            .io = self.io(),
+            .io = io,
             .environ = &self.environ,
             .cwd = self.temporary.path,
             .list_files = listFromScenario,

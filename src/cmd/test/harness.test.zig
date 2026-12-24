@@ -5,31 +5,31 @@ const Failure = wc.failure.Failure;
 const testing = std.testing;
 
 test "a scenario gives each test its own empty project" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
     try testing.expectEqualStrings("", scenario.printed());
-    try testing.expect(!scenario.temporary.has("what-changed.yaml"));
+    try testing.expect(!try scenario.temporary.has(testing.io, testing.allocator, "what-changed.yaml"));
 }
 
 test "project writes the config and the files, and the lister reports them" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n", &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{ .{ "src/a.ts", "one" }, .{ "src/b.ts", "two" } });
 
-    try testing.expect(scenario.temporary.has("what-changed.yaml"));
-    try testing.expect(scenario.temporary.has("src/a.ts"));
+    try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, "what-changed.yaml"));
+    try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, "src/a.ts"));
 
     var fail = Failure.init(scenario.allocator());
-    const listed = try harness.listFromScenario(scenario.io(), &scenario.environ, scenario.allocator(), scenario.temporary.path, &fail);
+    const listed = try harness.listFromScenario(testing.io, &scenario.environ, scenario.allocator(), scenario.temporary.path, &fail);
     try testing.expectEqual(@as(usize, 2), listed.len);
     try testing.expectEqualStrings("src/a.ts", listed[0]);
 }
 
 test "clear forgets what was printed" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
     scenario.out.line("something", .{});
     try testing.expectEqualStrings("something\n", scenario.printed());
@@ -39,11 +39,11 @@ test "clear forgets what was printed" {
 }
 
 test "the context points at the throwaway project" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expectEqualStrings(scenario.temporary.path, context.cwd);
     try testing.expectEqualStrings("linux", context.platform);
-    try testing.expectEqualStrings("darwin", scenario.contextOn("darwin").platform);
+    try testing.expectEqualStrings("darwin", scenario.contextOn(testing.io, "darwin").platform);
 }

@@ -1,0 +1,147 @@
+# Pass everything in: no stored allocators, no globals, no fixed buffers
+
+## Decisions not approved by a human
+
+- `Failure` is deleted. A function that can fail prints its message to an error writer it is given and returns `error.Failed`.
+- `src/lib/commander.zig` (what-changed's own copy) is replaced by commander-zig, taken from the checkout beside this one.
+- `value.Value` stops being `std.json.Value`, because that type's arrays and objects store their allocator. what-changed gets its own value type built on unmanaged containers.
+- commander-zig's `OutputConfiguration.environ_map` becomes two booleans, `out_has_colors` and `err_has_colors`, which `read_terminal_output` works out from an environment passed to it. This changes commander-zig's public API.
+- The CLI gives `git ls-files` a null environment, so git inherits the process's environment. Tests pass their own.
+- `file_hash.zig`'s streaming read buffers, the SHA-256 digest array and the random-name byte arrays stay fixed arrays. Their size is the size of the data they hold, so they cap nothing.
+
+## Acceptance criteria
+
+- No struct in what-changed or commander-zig stores an `std.mem.Allocator`, an `std.Io`, or a pointer to anything that stores one (`std.process.Environ.Map`, `std.json.Value`).
+- No arena allocator anywhere in what-changed, tests included.
+- No global variables in what-changed, tests and perf-tests included.
+- No fixed-size buffer that limits the size of a path, a message or captured output.
+- No `Context` struct, and no names containing "context", "state", "local" or "global".
+- The custom YAML parser is gone and zig-yaml does the parsing.
+- Each numbered step below builds and passes every test on its own, so it can be its own commit.
+
+## Overview
+
+what-changed stores its allocator, io and environment in a `Context` struct and in globals, uses arenas instead of freeing memory, carries error messages in a fixed buffer, keeps its own YAML parser, and keeps its own copy of the command-line parser. The previous attempt fixed all of these in one go and could not be reviewed. This plan does the same work as a series of small changes, ordered from the safest and least complex to the riskiest and most complex. Each step is one commit.
+
+## Issues
+
+## Steps
+
+Before each step, check the facts it names (file names, function names, line numbers) against the code, because earlier steps change it. Every step ends with `mise exec -- zig build test` passing, saving its output to `tmp/evidence/compile` and `tmp/evidence/tests`. Every function added or changed gets a unit test, and every function that allocates gets a `std.testing.checkAllAllocationFailures` test.
+
+- [x] **1. Allocate `TemporaryDir`'s paths.** Commit title: "Removed the fixed path buffers from TemporaryDir".
+  - In `src/lib/files.zig`, change `TemporaryDir`'s methods that build a path in a `[512]u8` buffer (`read`, `has`, `write` and the one near line 327) to build it with `std.fs.path.join` using the allocator passed in, freed with `defer`. Add an `allocator` parameter where a method has none and update its callers.
+  - Update `src/lib/files.test.zig`, with a test that uses a path longer than 512 bytes.
+
+  Summary: `write`, `read` and `has` build their path with the existing `join` (which calls `std.Io.Dir.path.join`) and free it with `defer`. `has` now returns `!bool`, because the join can run out of memory. `TemporaryDir` also stored its `Io` and allocated its path from `std.heap.page_allocator`, which breaks the rules on stored `Io` and on global allocators, so its `io` field and `path_allocator` are gone: `create(io, gpa)`, `destroy(io, gpa)`, `write(io, gpa, ...)`, `read(io, gpa, ...)` and `has(io, gpa, ...)` take them as arguments. Callers in the tests pass `testing.allocator`. `perf-tests/run.zig` passes the allocator it was given. Existing calls stay on one line. `TestIo` is deleted, because its `std.Io.Threaded` stored the page allocator and the test harnesses stored a `TestIo`: every test passes `std.testing.io`, and `Scenario` (`src/cmd/test/harness.zig`) and `Harness` (`src/lib/run.test.zig`) no longer have `test_io` or `io()`; their `create`, `destroy`, `write`, `project` and `context` take the `Io` as an argument. The test "each TestIo is its own implementation" went with `TestIo`. New tests: a path over 512 bytes, and `checkAllAllocationFailures` tests for `create`/`destroy` and for `write`/`has`/`read`. `tmp/` added to `.gitignore` for the evidence. `zig build test`: 405/405 passed.
+
+- [ ] **2. Replace the custom YAML parser with zig-yaml.** Commit title: "Replaced the YAML parser with zig-yaml".
+  - Add zig-yaml 0.3.0 to `build.zig.zon` with `mise exec -- zig fetch --save=zig_yaml git+https://github.com/kubkon/zig-yaml#e5cf8ac3de410749fef57a3f3864100104043042`, and import its `yaml` module into the `what_changed` module in `build.zig`.
+  - Rewrite `src/lib/yaml.zig` so `parse` calls zig-yaml and converts the result to `value.Value`, and `stringify` keeps writing YAML. Report zig-yaml's first parse error with its line and column through the existing failure path.
+  - In `src/main.zig`, add `std_options.log_scope_levels` setting zig-yaml's `tokenizer`, `parser` and `yaml` scopes to `.warn`, because zig-yaml logs every token at debug level.
+  - Update `src/lib/yaml.test.zig` and the YAML cases in `src/lib/config.test.zig` to the new error wording.
+
+- [ ] **3. Replace `Failure` with an error writer.** Commit title: "Error messages are written straight to the error output".
+  - Change every `fail: *Failure` parameter to `err: *std.Io.Writer`, and every `fail.set(...)` to a call to a new `failure.report(err, fmt, args) failure.Error` in `src/lib/failure.zig`, which prints the message and a newline and returns `error.Failed`. Delete the `Failure` struct from `failure.zig`, keeping `Error`.
+  - In `src/main.zig`, give `run` the stderr writer and drop `reportFailure`'s use of `fail.text()`. The parser's refusal message from `runner.message` is printed to the same writer.
+  - Tests that read `fail.text()` read the captured error output instead, with a `std.Io.Writer.Allocating` declared in the test on `std.testing.allocator` and freed with `defer`.
+
+- [ ] **4. Move test and perf globals onto the stack.** Commit title: "Removed the globals from the test harnesses and perf tests".
+  - `src/cmd/test/harness.zig` `file_list` and `src/lib/run.test.zig` `fake_file_list`: give the file lister function type a parameter that carries the list, or make the fake lister read the list from the scenario passed to it, so no global is needed.
+  - `perf-tests/run.zig` `results` and `out`: declare them in `main` and pass them to the functions that use them. Replace the 64 KiB stdout buffer with `&.{}`, as `src/main.zig` does.
+
+- [ ] **5. Remove `Context`.** Commit title: "Removed Context; everything is passed in".
+  - In `src/lib/commander.zig`, change the action function type to commander-zig's shape, `fn (gpa: Allocator, io: std.Io, command: *Command) anyerror!void`, and stop storing anything for actions to read.
+  - Delete `Context` from `src/lib/run.zig`. Each `run` function takes `gpa`, `io` and the values it needs (working directory, file lister, platform, output, error writer) as parameters. Actions in `src/cmd/*.zig` get the working directory from `std.process.currentPathAlloc(io, gpa)`, the platform from `main.platformName()`, and their writers from `command`.
+  - Rename anything containing "context", "state", "local" or "global".
+  - Update `src/main.zig`, `src/cmd/test/harness.zig` and every test that built a `Context`.
+
+- [ ] **6. Use commander-zig.** Commit title: "Replaced the built-in command-line parser with commander-zig".
+  - Add `.commander = .{ .path = "../commander" }` to `build.zig.zon` and import its `commander` module in `build.zig`.
+  - Point every `wc.commander` use in `src/main.zig` and `src/cmd/*.zig` at commander-zig. Remove `commander` from `src/lib/lib.zig` so `src/lib/commander.zig` and `src/lib/commander.test.zig` are no longer built.
+  - Name each command builder `<name>Command` and write each command's action inline, as an anonymous struct's function passed to `.action(...)`. Every function is `pub`; functions meant to be private get a `__` prefix.
+  - Configure each command's output and `exit_override` as `configureCommands` did before, and keep the help and error text the smoke tests check.
+
+- [ ] **7. Free everything and remove the arenas.** Commit title: "Removed every arena; memory is freed where it is made".
+  - In `src/main.zig`, use `init.gpa` in place of `init.arena`.
+  - Give every owning type a `deinit(gpa)` and free every allocation where it is made, across `src/lib/*.zig`, `src/cmd/*.zig` and `perf-tests/run.zig`. No struct stores the allocator.
+  - Replace every `std.heap.ArenaAllocator` in the tests (`src/**/*.test.zig`, `src/cmd/test/harness.zig`, `perf-tests/run.test.zig`) with `std.testing.allocator`, so every leak fails a test.
+  - The test harnesses capture output in a `std.Io.Writer.Allocating` declared in each test and freed with `defer`, never a fixed buffer.
+
+- [ ] **8. Replace `std.json.Value`.** Commit title: "Values no longer store their allocator".
+  - In `src/lib/value.zig`, define `Value` as a tagged union whose arrays are `std.ArrayList(Value)` and whose objects are `std.StringArrayHashMapUnmanaged(Value)`, with `deinit(gpa)`.
+  - In `src/lib/json.zig`, parse JSON into it with `std.json.Scanner` and write it with `std.json.Stringify`. In `src/lib/yaml.zig`, convert zig-yaml's result into it.
+  - Update `cache_store.zig`'s `JsonObjectFile`, `baseline_store.zig`, `config.zig`, `changed_files.zig`, `run.zig`, the `cmd` files, and their tests.
+
+- [ ] **9. Stop storing the environment.** Commit titles: "OutputConfiguration stores colour decisions, not the environment" (commander-zig) and "The environment is passed in, never stored" (what-changed).
+  - In `../commander/src/command.zig`, replace `OutputConfiguration.environ_map` with `out_has_colors: bool` and `err_has_colors: bool`. `read_terminal_output(io, environ_map, output)` fills them in. `output_has_colors` reads the booleans. Update commander-zig's tests, `examples/*.zig` and its docs (`README.md`, `docs/guide.md`, `docs/options-in-depth.md`, `docs/help-in-depth.md`), and run its `mise exec -- zig build test` and `mise exec -- zig build examples` from `../commander`.
+  - In what-changed, remove `child_environ` (or `environ`) from every struct. Functions that spawn git take `environ: ?*const std.process.Environ.Map` as a parameter. The CLI passes null; tests pass a map they declare and free.
+
+- [ ] **10. Documentation.** Commit title: folded into step 9's what-changed commit.
+  - `docs/performance.md`: replace the arena paragraphs with how memory is freed where it is made.
+  - `docs/AI-QUICK-REF.md`: describe the error writer, the absence of `Context`, the commander-zig dependency and zig-yaml.
+  - `docs/HOW_IT_WORKS.md` and `docs/DEVELOPMENT.md`: update anything that names `Context`, `Failure`, arenas, the YAML parser or the built-in parser, and say that commander-zig must be checked out beside what-changed.
+
+- [ ] **11. Verify.** Run every check in "Verify" and save the output in `tmp/evidence/`.
+
+- [ ] **12. Self Review.** Check the evidence from the earlier steps and fill in "Review".
+
+- [ ] **13. Clean up.** Delete `src/lib/commander.zig`, `src/lib/commander.test.zig`, any scratch files the work made, and the `tmp/evidence/` directory once the review is done.
+
+## Unit Tests
+
+- `files.test.zig`: `TemporaryDir` `read`, `has` and `write` with a path over 512 bytes, plus allocation-failure tests.
+- `yaml.test.zig`: parse of each YAML shape the configs use, the parse-error message with line and column, multiple documents refused, `stringify` round trip, allocation-failure test.
+- `failure.test.zig`: `report` writes the message and newline and returns `error.Failed`.
+- Every test that checked `fail.text()` checks the captured error output.
+- `harness.test.zig` and `run.test.zig`: the fake lister returns the list it is given.
+- `perf-tests/run.test.zig`: the result table is printed from results passed in.
+- `main.test.zig` and each `src/cmd/*.test.zig`: every command runs through commander-zig with the same output as before.
+- Every owning type's `deinit`, and an allocation-failure test for every function that allocates.
+- `value.test.zig` and `json.test.zig`: the new `Value`, its `deinit`, parse and write.
+- commander-zig: `read_terminal_output` sets the colour booleans from `NO_COLOR`, `FORCE_COLOR` and the terminal check.
+
+## Smoke Tests
+
+- `./scripts/smoke-tests.sh --binary` against the release build: all 171 checks pass after every step.
+
+## Verify
+
+- `mise exec -- zig build test` in what-changed passes with no leaks.
+- `mise exec -- zig build release`, then `./scripts/smoke-tests.sh --binary`, passes all 171 checks.
+- `mise exec -- zig build perf` passes.
+- `mise exec -- zig build test` and `mise exec -- zig build examples` in `../commander` pass.
+- `grep -rn "ArenaAllocator\|^var \|^pub var\|Context\|environ_map:" src perf-tests` finds nothing in what-changed.
+
+## Review
+
+- [ ] The code compiles (evidence in `tmp/evidence/compile`).
+- [ ] All tests have passed (evidence in `tmp/evidence/tests`).
+- [ ] Acceptance criteria has been met (evidence in `tmp/evidence/acceptance`, including screenshots for GUI apps).
+- [ ] The documentation is updated and accurate to the code. When the plan had a documentation review stop and the human approved the documentation, the code conforms to the approved documentation. Otherwise the documentation conforms to the code. Check the documentation against the rules too.
+- [ ] Local project rules have been followed.
+- [ ] Global rules have been followed.
+
+## Reviewed
+
+- [ ] The code compiles (evidence in `tmp/evidence/compile`).
+- [ ] All tests have passed (evidence in `tmp/evidence/tests`).
+- [ ] Acceptance criteria has been met (evidence in `tmp/evidence/acceptance`, including screenshots for GUI apps).
+- [ ] The documentation is updated and accurate to the code. When the plan had a documentation review stop and the human approved the documentation, the code conforms to the approved documentation. Otherwise the documentation conforms to the code. Check the documentation against the rules too.
+- [ ] Local project rules have been followed.
+- [ ] Global rules have been followed.
+
+## Review issues
+
+## Notes
+
+- The human chose no documentation review stop.
+- Steps 5 and 6 are separate so that removing `Context` is done while the built-in parser is still in place. Step 5 changes the built-in parser's action type to match commander-zig's, which makes step 6 a swap of one parser for the other.
+- Step 7 comes after the parser swap so the freeing is written once, against the code that stays.
+- Step 8 depends on step 7, because the new `Value` needs every owner to free it.
+- `tmp/` must be in `.gitignore` before evidence is saved there; add it in step 1 if it is missing.
+- Run every command through `mise exec --`. Never run `zig fmt`. Lines are at most 100 columns.
+
+## Steps for the human
+
+- Run the plan one step at a time and commit after each step, using the commit title the step gives. Step 9 is two commits: one in commander-zig and one in what-changed.

@@ -155,16 +155,14 @@ test "withCapturedTargets adds a target that was never captured before" {
 }
 
 test "loadBaseline reads what saveBaseline wrote" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, ".what-changed/baseline.json");
 
     const baseline = baseline_store.Baseline{
@@ -178,17 +176,15 @@ test "loadBaseline reads what saveBaseline wrote" {
 }
 
 test "loadBaseline of a missing or damaged file is an empty baseline" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("damaged.json", "{ not json");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "damaged.json", "{ not json");
 
     const missing = try baseline_store.loadBaseline(io, allocator, try temporary.join(allocator, "gone.json"));
     try testing.expectEqual(@as(usize, 0), missing.baseline.targets.count());
@@ -205,16 +201,14 @@ test "loadBaseline of a missing or damaged file is an empty baseline" {
 }
 
 test "captureTargets records a target without touching the others" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "baseline.json");
 
     var fail = Failure.init(allocator);
@@ -236,16 +230,14 @@ test "captureTargets records a target without touching the others" {
 }
 
 test "captureTargets replaces a target's record when it is captured again" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "baseline.json");
 
     var fail = Failure.init(allocator);
@@ -262,16 +254,14 @@ test "captureTargets replaces a target's record when it is captured again" {
 }
 
 test "baselineReset writes an empty baseline rather than deleting the file" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "baseline.json");
 
     const baseline = baseline_store.Baseline{

@@ -6,10 +6,10 @@ const testing = std.testing;
 const harness = @import("test/harness.zig");
 
 test "versionCommand names the tool and its version" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expectEqual(@as(u8, 0), try version.versionCommand(&context, null));
 
     //
@@ -21,10 +21,10 @@ test "versionCommand names the tool and its version" {
 }
 
 test "versionCommand says a working copy is not a release" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try version.versionCommand(&context, null);
 
     //
@@ -39,10 +39,10 @@ test "versionCommand says a working copy is not a release" {
 }
 
 test "versionCommand renders every field as json" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try version.versionCommand(&context, "json");
 
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"version\"") != null);
@@ -52,10 +52,10 @@ test "versionCommand renders every field as json" {
 }
 
 test "versionCommand renders yaml too" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try version.versionCommand(&context, "yaml");
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "version:") != null);
 
@@ -67,19 +67,19 @@ test "versionCommand renders yaml too" {
 }
 
 test "versionCommand refuses an unknown format" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     try testing.expectError(error.Failed, version.versionCommand(&context, "xml"));
     try testing.expect(std.mem.indexOf(u8, scenario.fail.text(), "Unknown --output format") != null);
 }
 
 test "buildVersionCommand declares only --output" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = version.buildVersionCommand(&context);
 
     try testing.expectEqualStrings("version", command.command_name);
@@ -88,10 +88,10 @@ test "buildVersionCommand declares only --output" {
 }
 
 test "the version command runs through the parser" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = version.buildVersionCommand(&context);
 
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());

@@ -16,17 +16,17 @@ const TWO_TARGET_CONFIG =
 ;
 
 test "summaryCommand groups the changes under their targets" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(TWO_TARGET_CONFIG, &.{
+    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{
         .{ "src/a.ts", "one" },
         .{ "documentation/g.txt", "docs" },
     });
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try wc.run.runBaseline(&context, .{}, &.{});
-    try scenario.write("src/a.ts", "edited");
+    try scenario.write(testing.io, "src/a.ts", "edited");
     scenario.clear();
 
     try testing.expectEqual(@as(u8, 0), try summary.summaryCommand(&context, .{}));
@@ -35,21 +35,21 @@ test "summaryCommand groups the changes under their targets" {
 }
 
 test "summaryCommand honours --output" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try summary.summaryCommand(&context, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"appliesHere\"") != null);
 }
 
 test "buildSummaryCommand declares the options and help the command line promises" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = summary.buildSummaryCommand(&context);
 
     try testing.expectEqualStrings("summary", command.command_name);
@@ -60,12 +60,12 @@ test "buildSummaryCommand declares the options and help the command line promise
 }
 
 test "the summary command runs its action through the parser" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = summary.buildSummaryCommand(&context);
 
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());

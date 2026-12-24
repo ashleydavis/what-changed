@@ -4,35 +4,31 @@ const run = @import("run.zig");
 const testing = std.testing;
 
 test "buildFileTree writes the requested number of files, spread across directories" {
-    var test_io = wc.files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try wc.files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try wc.files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     const paths = try run.buildFileTree(io, allocator, temporary.path, 120);
 
     try testing.expectEqual(@as(usize, 120), paths.len);
     try testing.expectEqualStrings("packages/package-0/src/file-0.ts", paths[0]);
     try testing.expectEqualStrings("packages/package-2/src/file-19.ts", paths[119]);
-    try testing.expect(temporary.has("packages/package-0/src/file-0.ts"));
-    try testing.expect(temporary.has("packages/package-2/src/file-19.ts"));
+    try testing.expect(try temporary.has(io, testing.allocator, "packages/package-0/src/file-0.ts"));
+    try testing.expect(try temporary.has(io, testing.allocator, "packages/package-2/src/file-19.ts"));
 }
 
 test "buildFileTree gives every file different content, so hashing has real work to do" {
-    var test_io = wc.files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try wc.files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try wc.files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     const paths = try run.buildFileTree(io, allocator, temporary.path, 3);
 
@@ -44,15 +40,13 @@ test "buildFileTree gives every file different content, so hashing has real work
 }
 
 test "buildFileTree writes files of the size the benchmark says it does" {
-    var test_io = wc.files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try wc.files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try wc.files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     const paths = try run.buildFileTree(io, allocator, temporary.path, 1);
     const stat = try wc.files.statFile(io, try wc.files.joinPath(allocator, &.{ temporary.path, paths[0] }));
@@ -61,9 +55,7 @@ test "buildFileTree writes files of the size the benchmark says it does" {
 }
 
 test "elapsedMs measures forwards" {
-    var test_io = wc.files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     const at = run.start(io);
     wc.files.sleepMs(io, 1);
@@ -103,9 +95,7 @@ test "stageNames lists each stage once, in the order first measured" {
 }
 
 test "benchmarkSize measures every stage and stays within budget" {
-    var test_io = wc.files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();

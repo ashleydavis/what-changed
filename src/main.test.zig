@@ -48,10 +48,10 @@ test "reportFailure says something even when nothing was recorded" {
 }
 
 test "buildProgram declares every command the tool has" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const program = main.buildProgram(&context);
 
     for ([_][]const u8{ "summary", "changes", "targets", "baseline", "cache", "version" }) |name| {
@@ -67,10 +67,10 @@ test "buildProgram declares every command the tool has" {
 }
 
 test "the program help names every command and the usage line a script looks for" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const help = try commander.renderHelp(scenario.allocator(), main.buildProgram(&context));
 
     try testing.expect(std.mem.startsWith(u8, help, "Usage: what-changed [options] [command]"));
@@ -87,10 +87,10 @@ test "the program help names every command and the usage line a script looks for
 }
 
 test "the program's help option is --help, and -h is not one of its spellings" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const program = main.buildProgram(&context);
 
     try testing.expect(program.isHelpFlag("--help"));
@@ -100,10 +100,10 @@ test "the program's help option is --help, and -h is not one of its spellings" {
 }
 
 test "an unknown option is refused through the whole program" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());
     var runner = commander.Program{ .out = &captured.writer };
 
@@ -112,13 +112,13 @@ test "an unknown option is refused through the whole program" {
 }
 
 test "--config reaches the subcommand it follows" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
-    try scenario.write("other.yaml", "targets:\n  - name: other\n    paths:\n      - src\n");
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
+    try scenario.write(testing.io, "other.yaml", "targets:\n  - name: other\n    paths:\n      - src\n");
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());
     var runner = commander.Program{ .out = &captured.writer };
 
@@ -127,12 +127,12 @@ test "--config reaches the subcommand it follows" {
 }
 
 test "an action's failure comes back as a refusal with its own message" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project("targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, "targets:\n  - name: unit\n    paths:\n      - src\n", &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     var captured = std.Io.Writer.Allocating.init(scenario.allocator());
     var runner = commander.Program{ .out = &captured.writer };
 

@@ -25,34 +25,30 @@ pub fn unreadableAt(path: []const u8) file_hash.UnreadableFile {
 const HELLO_LINE_SHA256 = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
 
 test "hashFile hashes a file's content" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("src/a.ts", "hello\n");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "src/a.ts", "hello\n");
 
     var cache: FileHashCache = .empty;
     try testing.expectEqualStrings(HELLO_LINE_SHA256, (try file_hash.hashFile(io, allocator, temporary.path, "src/a.ts", &cache)).hashed);
 }
 
 test "hashFile records what it hashed in the cache" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("a.ts", "hello\n");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "a.ts", "hello\n");
 
     var cache: FileHashCache = .empty;
     _ = (try file_hash.hashFile(io, allocator, temporary.path, "a.ts", &cache)).hashed;
@@ -64,17 +60,15 @@ test "hashFile records what it hashed in the cache" {
 }
 
 test "hashFile answers from the cache when the file has not moved" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("a.ts", "hello\n");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "a.ts", "hello\n");
 
     var cache: FileHashCache = .empty;
     _ = (try file_hash.hashFile(io, allocator, temporary.path, "a.ts", &cache)).hashed;
@@ -90,17 +84,15 @@ test "hashFile answers from the cache when the file has not moved" {
 }
 
 test "hashFile reads the file again when the size no longer matches" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("a.ts", "hello\n");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "a.ts", "hello\n");
 
     const stat = try files.statFile(io, try temporary.join(allocator, "a.ts"));
     var cache: FileHashCache = .empty;
@@ -110,17 +102,15 @@ test "hashFile reads the file again when the size no longer matches" {
 }
 
 test "hashFile reads the file again when the modification time no longer matches" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("a.ts", "hello\n");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "a.ts", "hello\n");
 
     const stat = try files.statFile(io, try temporary.join(allocator, "a.ts"));
     var cache: FileHashCache = .empty;
@@ -130,16 +120,14 @@ test "hashFile reads the file again when the modification time no longer matches
 }
 
 test "hashFile reports a file that is not there as missing" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     var cache: FileHashCache = .empty;
     try testing.expectEqual(HashedFile.gone, try file_hash.hashFile(io, allocator, temporary.path, "gone.ts", &cache));
@@ -147,18 +135,16 @@ test "hashFile reports a file that is not there as missing" {
 }
 
 test "hashFile gives different content different hashes" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("a.ts", "one");
-    try temporary.write("b.ts", "two");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "a.ts", "one");
+    try temporary.write(io, testing.allocator, "b.ts", "two");
 
     var cache: FileHashCache = .empty;
     const first = (try file_hash.hashFile(io, allocator, temporary.path, "a.ts", &cache)).hashed;
@@ -167,20 +153,18 @@ test "hashFile gives different content different hashes" {
 }
 
 test "hashFile hashes a file larger than one read buffer" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     const big = try allocator.alloc(u8, file_hash.READ_BUFFER_BYTES * 2 + 17);
     @memset(big, 'x');
-    try temporary.write("big.bin", big);
+    try temporary.write(io, testing.allocator, "big.bin", big);
 
     var cache: FileHashCache = .empty;
     const hash = (try file_hash.hashFile(io, allocator, temporary.path, "big.bin", &cache)).hashed;
@@ -195,18 +179,16 @@ test "hashFile hashes a file larger than one read buffer" {
 }
 
 test "hashFiles hashes every path and keeps them in the order given" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("b.ts", "two");
-    try temporary.write("a.ts", "one");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "b.ts", "two");
+    try temporary.write(io, testing.allocator, "a.ts", "one");
 
     var cache: FileHashCache = .empty;
     var hashed = try file_hash.hashFiles(io, allocator, temporary.path, &.{ "b.ts", "a.ts" }, &cache);
@@ -219,17 +201,15 @@ test "hashFiles hashes every path and keeps them in the order given" {
 }
 
 test "hashFiles leaves a missing file out of the hashes and does not call it unreadable" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("here.ts", "x");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "here.ts", "x");
 
     var hashed_cache: FileHashCache = .empty;
     var hashed = try file_hash.hashFiles(io, allocator, temporary.path, &.{ "here.ts", "gone.ts" }, &hashed_cache);
@@ -244,9 +224,7 @@ test "hashFiles leaves a missing file out of the hashes and does not call it unr
 }
 
 test "hashFiles with nothing to hash gives nothing" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -259,17 +237,15 @@ test "hashFiles with nothing to hash gives nothing" {
 }
 
 test "hashFiles says why a file could not be read" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("fine.ts", "content");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "fine.ts", "content");
 
     //
     // A directory where the file should be is the portable way to make a read fail. Which error it
@@ -369,17 +345,15 @@ test "cacheFromValue of anything that is not an object is empty" {
 }
 
 test "a cache survives a round trip through a value, mtime and all" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("a.ts", "hello\n");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "a.ts", "hello\n");
 
     var cache: FileHashCache = .empty;
     _ = (try file_hash.hashFile(io, allocator, temporary.path, "a.ts", &cache)).hashed;
@@ -407,17 +381,15 @@ test "a cache survives a round trip through a value, mtime and all" {
 }
 
 test "hashFileContent digests a file, whatever the cache says" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("a.ts", "hello\n");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "a.ts", "hello\n");
 
     //
     // Unlike hashFile, this always reads. It is the half that does the work, and it is checked here
@@ -427,17 +399,15 @@ test "hashFileContent digests a file, whatever the cache says" {
 }
 
 test "hashFileContent digests an empty file" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("empty.ts", "");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "empty.ts", "");
 
     //
     // The SHA-256 of nothing at all, which is a real digest and not a special case.
@@ -449,16 +419,14 @@ test "hashFileContent digests an empty file" {
 }
 
 test "hashFileContent reports a file that is not there rather than returning a digest" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     //
     // hashFile turns this into `.gone`; this one is the raw operation and returns the error.

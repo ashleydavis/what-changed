@@ -111,16 +111,14 @@ test "parseGitFileList keeps a path holding a space or a newline whole" {
 }
 
 test "runGitLsFiles fails and names git when the directory is not a repository" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     var environment = std.process.Environ.Map.init(allocator);
     defer environment.deinit();
@@ -132,16 +130,14 @@ test "runGitLsFiles fails and names git when the directory is not a repository" 
 }
 
 test "listRepoFiles lists what git reports in a real repository" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     //
     // GIT_DIR and GIT_WORK_TREE are both set, so git uses exactly this directory and does not search
@@ -168,10 +164,10 @@ test "listRepoFiles lists what git reports in a real repository" {
         else => return error.SkipZigTest,
     }
 
-    try temporary.write("src/a.ts", "x");
-    try temporary.write("README.md", "x");
-    try temporary.write(".gitignore", "ignored/\n");
-    try temporary.write("ignored/hidden.ts", "x");
+    try temporary.write(io, testing.allocator, "src/a.ts", "x");
+    try temporary.write(io, testing.allocator, "README.md", "x");
+    try temporary.write(io, testing.allocator, ".gitignore", "ignored/\n");
+    try temporary.write(io, testing.allocator, "ignored/hidden.ts", "x");
 
     var fail = Failure.init(allocator);
     const listed = list_files.listRepoFiles(io, &environment, allocator, temporary.path, &fail) catch |err| {

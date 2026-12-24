@@ -30,17 +30,15 @@ fn addField(name: []const u8, allocator: std.mem.Allocator, current: Value) std.
 }
 
 test "readJsonObject reads an object off disk" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("data.json", "{\"a\": 1}");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "data.json", "{\"a\": 1}");
 
     const read = try cache_store.readJsonObject(io, allocator, try temporary.join(allocator, "data.json"));
     try testing.expectEqual(@as(i64, 1), value.get(read.object, "a").?.integer);
@@ -48,19 +46,17 @@ test "readJsonObject reads an object off disk" {
 }
 
 test "readJsonObject says which way a file failed to give it an object" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("broken.json", "{ not json");
-    try temporary.write("array.json", "[1, 2]");
-    try temporary.write("scalar.json", "42");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "broken.json", "{ not json");
+    try temporary.write(io, testing.allocator, "array.json", "[1, 2]");
+    try temporary.write(io, testing.allocator, "scalar.json", "42");
 
     //
     // A file that is not there and a file that is there and unusable are different answers. Reading
@@ -74,18 +70,16 @@ test "readJsonObject says which way a file failed to give it an object" {
 }
 
 test "contentOrNull hands back the object, and null for every way there was not one" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
-    try temporary.write("data.json", "{\"a\": 1}");
-    try temporary.write("array.json", "[1, 2]");
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
+    try temporary.write(io, testing.allocator, "data.json", "{\"a\": 1}");
+    try temporary.write(io, testing.allocator, "array.json", "[1, 2]");
 
     const read = (try cache_store.readJsonObject(io, allocator, try temporary.join(allocator, "data.json"))).contentOrNull();
     try testing.expectEqual(@as(i64, 1), value.get(read, "a").?.integer);
@@ -95,16 +89,14 @@ test "contentOrNull hands back the object, and null for every way there was not 
 }
 
 test "loadCache reads the hashes back, and an absent cache is empty" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const cache_dir = try temporary.join(allocator, "cache");
 
     var empty = try cache_store.loadCache(io, allocator, cache_dir);
@@ -121,35 +113,31 @@ test "loadCache reads the hashes back, and an absent cache is empty" {
 }
 
 test "saveFileHashes creates the cache directory when it is not there" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     var hashes: FileHashCache = .empty;
     try hashes.put(allocator, "a.ts", .{ .mtime_ms = 1, .size = 1, .hash = "h" });
     try cache_store.saveFileHashes(io, allocator, try temporary.join(allocator, "deep/nested/cache"), &hashes);
 
-    try testing.expect(temporary.has("deep/nested/cache/" ++ cache_store.FILE_HASHES_NAME));
+    try testing.expect(try temporary.has(io, testing.allocator, "deep/nested/cache/" ++ cache_store.FILE_HASHES_NAME));
 }
 
 test "writeJsonFile leaves no temporary file behind" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     var object: value.Object = .empty;
     try object.put(allocator, "a", value.int(1));
@@ -168,16 +156,14 @@ test "writeJsonFile leaves no temporary file behind" {
 }
 
 test "writeJsonFile writes the JSON indented by two spaces" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     var object: value.Object = .empty;
     try object.put(allocator, "targets", .{ .object = .empty });
@@ -189,13 +175,11 @@ test "writeJsonFile writes the JSON indented by two spaces" {
         \\  "targets": {},
         \\  "files": {}
         \\}
-    , try temporary.read(allocator, "baseline.json"));
+    , try temporary.read(io, allocator, "baseline.json"));
 }
 
 test "randomName gives a different name every time" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -208,16 +192,14 @@ test "randomName gives a different name every time" {
 }
 
 test "takeUpdateLock takes a free lock and refuses a held one" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const lock_path = try temporary.join(allocator, "thing.json.lock");
 
     try cache_store.takeUpdateLock(io, lock_path);
@@ -235,16 +217,14 @@ test "takeUpdateLock takes a free lock and refuses a held one" {
 }
 
 test "releaseUpdateLock counts a lock that is already gone as released" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     //
     // Another process clearing it as abandoned, or the user deleting it as the timeout message says
@@ -254,16 +234,14 @@ test "releaseUpdateLock counts a lock that is already gone as released" {
 }
 
 test "releaseUpdateLock says so when the lock file will not delete" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     //
     // A directory sitting where the lock file should be is the portable way to make a delete fail.
@@ -277,16 +255,14 @@ test "releaseUpdateLock says so when the lock file will not delete" {
 }
 
 test "clearAbandonedLock leaves a fresh lock alone" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const lock_path = try temporary.join(allocator, "fresh.lock");
 
     try cache_store.takeUpdateLock(io, lock_path);
@@ -300,30 +276,26 @@ test "clearAbandonedLock leaves a fresh lock alone" {
 }
 
 test "clearAbandonedLock does not mind a lock that is already gone" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     cache_store.clearAbandonedLock(io, try temporary.join(allocator, "never-existed.lock"));
 }
 
 test "updateJsonFile writes the result of the change" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "nested/data.json");
 
     var replacement: value.Object = .empty;
@@ -337,16 +309,14 @@ test "updateJsonFile writes the result of the change" {
 }
 
 test "updateJsonFile hands the current contents to the change" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "data.json");
 
     var fail = failure.Failure.init(allocator);
@@ -363,16 +333,14 @@ test "updateJsonFile hands the current contents to the change" {
 }
 
 test "updateJsonFile releases the lock when it is done" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "data.json");
 
     var fail = failure.Failure.init(allocator);
@@ -382,16 +350,14 @@ test "updateJsonFile releases the lock when it is done" {
 }
 
 test "updateJsonFile refuses to write over a file it could not read" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     //
     // A directory where the file should be is the portable way to make a read fail. What matters is
@@ -410,7 +376,7 @@ test "updateJsonFile refuses to write over a file it could not read" {
     const message = fail.message.?;
     try testing.expect(std.mem.indexOf(u8, message, "Refused to write") != null);
     try testing.expect(std.mem.indexOf(u8, message, "would overwrite what it holds") != null);
-    try testing.expect(temporary.has("data.json"));
+    try testing.expect(try temporary.has(io, testing.allocator, "data.json"));
 
     //
     // And the lock still came off, so the refusal does not block the next writer.
@@ -419,16 +385,14 @@ test "updateJsonFile refuses to write over a file it could not read" {
 }
 
 test "cacheReset writes an empty cache rather than deleting the file" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
     const cache_dir = try temporary.join(allocator, "cache");
 
     var hashes: FileHashCache = .empty;
@@ -437,7 +401,7 @@ test "cacheReset writes an empty cache rather than deleting the file" {
 
     try cache_store.cacheReset(io, allocator, cache_dir);
 
-    try testing.expect(temporary.has("cache/" ++ cache_store.FILE_HASHES_NAME));
+    try testing.expect(try temporary.has(io, testing.allocator, "cache/" ++ cache_store.FILE_HASHES_NAME));
     var loaded = try cache_store.loadCache(io, allocator, cache_dir);
     try testing.expectEqual(@as(usize, 0), loaded.file_hashes.count());
 }

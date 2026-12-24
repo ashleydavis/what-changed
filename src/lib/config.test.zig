@@ -396,9 +396,7 @@ test "validateIgnoreExtension accepts a dotted extension" {
 }
 
 test "resolveConfigPath uses the named config, resolved against the working directory" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
@@ -411,16 +409,14 @@ test "resolveConfigPath uses the named config, resolved against the working dire
 }
 
 test "findConfig names every name it looked for when there is none" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     var fail = Failure.init(allocator);
     try testing.expectError(error.Failed, config.findConfig(io, allocator, temporary.path, &fail));
@@ -430,40 +426,36 @@ test "findConfig names every name it looked for when there is none" {
 }
 
 test "findConfig prefers the names in the order they are listed" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
-    try temporary.write("what-changed.json", "{}");
+    try temporary.write(io, testing.allocator, "what-changed.json", "{}");
     var fail = Failure.init(allocator);
     const found_json = try config.findConfig(io, allocator, temporary.path, &fail);
     try testing.expect(std.mem.endsWith(u8, found_json, "what-changed.json"));
 
-    try temporary.write("what-changed.yaml", "targets: []");
+    try temporary.write(io, testing.allocator, "what-changed.yaml", "targets: []");
     const found_yaml = try config.findConfig(io, allocator, temporary.path, &fail);
     try testing.expect(std.mem.endsWith(u8, found_yaml, "what-changed.yaml"));
 }
 
 test "loadConfig reads a config off disk" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
-    try temporary.write("what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
+    try temporary.write(io, testing.allocator, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
     var fail = Failure.init(allocator);
     const parsed = try config.loadConfig(io, allocator, try temporary.join(allocator, "what-changed.yaml"), &fail);
@@ -471,16 +463,14 @@ test "loadConfig reads a config off disk" {
 }
 
 test "loadConfig names the path when the file is not there" {
-    var test_io = files.TestIo.init();
-    defer test_io.deinit();
-    const io = test_io.io();
+    const io = testing.io;
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var temporary = try files.TemporaryDir.create(io);
-    defer temporary.destroy();
+    var temporary = try files.TemporaryDir.create(io, testing.allocator);
+    defer temporary.destroy(io, testing.allocator);
 
     var fail = Failure.init(allocator);
     try testing.expectError(error.Failed, config.loadConfig(io, allocator, try temporary.join(allocator, "missing.yaml"), &fail));

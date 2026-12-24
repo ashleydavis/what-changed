@@ -7,14 +7,14 @@ const harness = @import("test/harness.zig");
 const ONE_TARGET_CONFIG = "targets:\n  - name: unit\n    paths:\n      - src\n";
 
 test "changesCommand lists the changes without grouping them" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try wc.run.runBaseline(&context, .{}, &.{});
-    try scenario.write("src/a.ts", "edited");
+    try scenario.write(testing.io, "src/a.ts", "edited");
     scenario.clear();
 
     try testing.expectEqual(@as(u8, 0), try changes.changesCommand(&context, .{}));
@@ -24,21 +24,21 @@ test "changesCommand lists the changes without grouping them" {
 }
 
 test "changesCommand honours --output" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    try scenario.project(ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
+    try scenario.project(testing.io, ONE_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     _ = try changes.changesCommand(&context, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"changed\"") != null);
 }
 
 test "buildChangesCommand declares the options and help the command line promises" {
-    var scenario = try harness.Scenario.create();
-    defer scenario.destroy();
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
 
-    const context = scenario.context();
+    const context = scenario.context(testing.io);
     const command = changes.buildChangesCommand(&context);
 
     try testing.expectEqualStrings("changes", command.command_name);

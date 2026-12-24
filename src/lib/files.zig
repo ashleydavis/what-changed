@@ -8,8 +8,7 @@ const std = @import("std");
 // so there is no hidden answer to "which implementation is this using". The CLI creates exactly one,
 // in main, from what the runtime handed the process, and it reaches everything else by being passed.
 //
-// A test creates its own with `TestIo`, which is what lets two tests run against different `Io`
-// instances without either being able to affect the other.
+// A test passes `std.testing.io`, the one Zig's test runner provides.
 //
 
 //
@@ -269,110 +268,72 @@ pub const TemporaryDir = struct {
     //
     // Allocated rather than held in a buffer inside this struct. A slice pointing into the struct's
     // own storage would dangle the moment the struct was copied, which is exactly what happens when
-    // `create` returns one.
+    // `create` returns one. Allocated with the `gpa` given to `create` and freed by `destroy`,
+    // which must be given the same one.
     //
     path: []const u8,
 
     //
-    // The `Io` the directory was made with, used for everything done to it afterwards.
-    //
-    // Held rather than passed to each method because a directory only ever makes sense against the
-    // implementation that created it, and a test that had to repeat the same argument on every line
-    // would say nothing extra by doing so.
-    //
-    io: std.Io,
-
-    //
-    // Where the path is allocated from. The page allocator rather than a caller's, so a test needs
-    // no allocator to make a directory, and nothing here can be mistaken for a leak in the code
-    // under test.
-    //
-    const path_allocator = std.heap.page_allocator;
-
-    //
     // Makes a fresh empty directory under the system temporary directory.
     //
-    pub fn create(io: std.Io) !TemporaryDir {
+    pub fn create(io: std.Io, gpa: std.mem.Allocator) !TemporaryDir {
         var random_bytes: [12]u8 = undefined;
         io.random(&random_bytes);
         const suffix = std.fmt.bytesToHex(random_bytes, .lower);
 
-        const path = try std.fmt.allocPrint(path_allocator, "/tmp/what-changed-test-{s}", .{suffix});
-        errdefer path_allocator.free(path);
+        const path = try std.fmt.allocPrint(gpa, "/tmp/what-changed-test-{s}", .{suffix});
+        errdefer gpa.free(path);
 
         try makeDirPath(io, path);
-        return .{ .path = path, .io = io };
+        return .{ .path = path };
     }
 
     //
-    // Removes the directory and everything in it.
+    // Removes the directory and everything in it, and frees its path with the `gpa` that `create`
+    // was given.
     //
-    pub fn destroy(self: *TemporaryDir) void {
-        std.Io.Dir.cwd().deleteTree(self.io, self.path) catch {};
-        path_allocator.free(self.path);
+    pub fn destroy(self: *TemporaryDir, io: std.Io, gpa: std.mem.Allocator) void {
+        std.Io.Dir.cwd().deleteTree(io, self.path) catch {};
+        gpa.free(self.path);
         self.path = &.{};
     }
 
     //
-    // The absolute path of something inside the directory.
+    // The absolute path of something inside the directory, owned by the caller.
     //
-    pub fn join(self: *const TemporaryDir, allocator: std.mem.Allocator, sub_path: []const u8) ![]const u8 {
-        return joinPath(allocator, &.{ self.path, sub_path });
+    pub fn join(self: *const TemporaryDir, gpa: std.mem.Allocator, sub_path: []const u8) ![]const u8 {
+        return joinPath(gpa, &.{ self.path, sub_path });
     }
 
     //
     // Writes a file inside the directory, creating any directories it needs.
     //
-    pub fn write(self: *const TemporaryDir, sub_path: []const u8, contents: []const u8) !void {
-        var buffer: [512]u8 = undefined;
-        const full_path = try std.fmt.bufPrint(&buffer, "{s}/{s}", .{ self.path, sub_path });
-        try makeParentDir(self.io, full_path);
-        try writeFile(self.io, full_path, contents);
+    pub fn write(self: *const TemporaryDir, io: std.Io, gpa: std.mem.Allocator, sub_path: []const u8, contents: []const u8) !void {
+        const full_path = try self.join(gpa, sub_path);
+        defer gpa.free(full_path);
+
+        try makeParentDir(io, full_path);
+        try writeFile(io, full_path, contents);
     }
 
     //
-    // Reads a file from inside the directory.
+    // Reads a file from inside the directory. The contents are owned by the caller.
     //
-    pub fn read(self: *const TemporaryDir, allocator: std.mem.Allocator, sub_path: []const u8) ![]u8 {
-        var buffer: [512]u8 = undefined;
-        const full_path = try std.fmt.bufPrint(&buffer, "{s}/{s}", .{ self.path, sub_path });
-        return readFile(self.io, allocator, full_path);
+    pub fn read(self: *const TemporaryDir, io: std.Io, gpa: std.mem.Allocator, sub_path: []const u8) ![]u8 {
+        const full_path = try self.join(gpa, sub_path);
+        defer gpa.free(full_path);
+
+        return readFile(io, gpa, full_path);
     }
 
     //
     // True when something inside the directory exists.
     //
-    pub fn has(self: *const TemporaryDir, sub_path: []const u8) bool {
-        var buffer: [512]u8 = undefined;
-        const full_path = std.fmt.bufPrint(&buffer, "{s}/{s}", .{ self.path, sub_path }) catch return false;
-        return fileExists(self.io, full_path);
-    }
-};
+    pub fn has(self: *const TemporaryDir, io: std.Io, gpa: std.mem.Allocator, sub_path: []const u8) !bool {
+        const full_path = try self.join(gpa, sub_path);
+        defer gpa.free(full_path);
 
-//
-// An `Io` for one test, torn down with it.
-//
-// Every test that touches a disk makes its own rather than sharing one, so nothing a test does to
-// its `Io` can reach another test. Held by the caller, because the `Io` handed out points back at
-// the `Threaded` inside it and a copy would leave that pointer aimed at the wrong place.
-//
-pub const TestIo = struct {
-    threaded: std.Io.Threaded,
-
-    //
-    // The page allocator rather than the testing allocator: this belongs to the test itself, not to
-    // the code under test, so it must not show up in that code's leak checking.
-    //
-    pub fn init() TestIo {
-        return .{ .threaded = .init(std.heap.page_allocator, .{}) };
-    }
-
-    pub fn io(self: *TestIo) std.Io {
-        return self.threaded.io();
-    }
-
-    pub fn deinit(self: *TestIo) void {
-        self.threaded.deinit();
+        return fileExists(io, full_path);
     }
 };
 
