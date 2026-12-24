@@ -106,7 +106,7 @@ test "benchmarkSize measures every stage and stays within budget" {
     //
     run.results = .empty;
     var captured = std.Io.Writer.Allocating.init(allocator);
-    run.out = .{ .writer = &captured.writer };
+    run.stdout = .{ .writer = &captured.writer };
 
     try testing.expect(try run.benchmarkSize(io, allocator, 60));
     try testing.expectEqual(@as(usize, 4), run.results.items.len);

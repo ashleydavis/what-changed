@@ -2,9 +2,7 @@ const std = @import("std");
 const value = @import("value.zig");
 const files = @import("files.zig");
 const baseline_store = @import("baseline_store.zig");
-const failure = @import("failure.zig");
 const file_hashes_test = @import("file_hashes.test.zig");
-const Failure = failure.Failure;
 const testing = std.testing;
 
 //
@@ -211,13 +209,14 @@ test "captureTargets records a target without touching the others" {
     defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "baseline.json");
 
-    var fail = Failure.init(allocator);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
 
     const first = try baselinesFor(allocator, &.{.{ "unit", &.{.{ "src/a.ts", "1" }} }});
-    try baseline_store.captureTargets(io, allocator, path, &first, try file_hashes_test.fromPairs(allocator, &.{.{ "src/a.ts", "1" }}), &fail);
+    try baseline_store.captureTargets(io, allocator, path, &first, try file_hashes_test.fromPairs(allocator, &.{.{ "src/a.ts", "1" }}), &errors.writer);
 
     const second = try baselinesFor(allocator, &.{.{ "docs", &.{.{ "docs/g.md", "2" }} }});
-    try baseline_store.captureTargets(io, allocator, path, &second, try file_hashes_test.fromPairs(allocator, &.{.{ "src/a.ts", "1" }}), &fail);
+    try baseline_store.captureTargets(io, allocator, path, &second, try file_hashes_test.fromPairs(allocator, &.{.{ "src/a.ts", "1" }}), &errors.writer);
 
     //
     // Both are there. The second capture read what the first wrote and added to it, which is what
@@ -240,13 +239,14 @@ test "captureTargets replaces a target's record when it is captured again" {
     defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "baseline.json");
 
-    var fail = Failure.init(allocator);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
 
     const before = try baselinesFor(allocator, &.{.{ "unit", &.{ .{ "src/a.ts", "1" }, .{ "src/gone.ts", "2" } } }});
-    try baseline_store.captureTargets(io, allocator, path, &before, .empty, &fail);
+    try baseline_store.captureTargets(io, allocator, path, &before, .empty, &errors.writer);
 
     const after = try baselinesFor(allocator, &.{.{ "unit", &.{.{ "src/a.ts", "changed" }} }});
-    try baseline_store.captureTargets(io, allocator, path, &after, .empty, &fail);
+    try baseline_store.captureTargets(io, allocator, path, &after, .empty, &errors.writer);
 
     var loaded = (try baseline_store.loadBaseline(io, allocator, path)).baseline;
     try testing.expectEqual(@as(usize, 1), loaded.targets.get("unit").?.count());

@@ -5,7 +5,6 @@ const commander = wc.commander;
 
 const Command = commander.Command;
 const Context = wc.run.Context;
-const Failure = wc.failure.Failure;
 
 //
 // The `init` command: set a project up in one step.
@@ -103,7 +102,7 @@ pub const InitStep = enum {
 // write. A project with a `what-changed.json` is set up, and adding a `what-changed.yaml` beside it
 // would take precedence over the config that project has been using.
 //
-pub fn writeStarterConfig(io: std.Io, allocator: std.mem.Allocator, cwd: []const u8, fail: *Failure) wc.failure.Error!InitStep {
+pub fn writeStarterConfig(io: std.Io, allocator: std.mem.Allocator, cwd: []const u8, stderr: *std.Io.Writer) !InitStep {
     for (wc.config.DEFAULT_CONFIG_NAMES) |name| {
         const candidate = try wc.files.joinPath(allocator, &.{ cwd, name });
         if (wc.files.fileExists(io, candidate)) {
@@ -113,9 +112,10 @@ pub fn writeStarterConfig(io: std.Io, allocator: std.mem.Allocator, cwd: []const
 
     const config_path = try wc.files.joinPath(allocator, &.{ cwd, STARTER_CONFIG_NAME });
     wc.files.writeFile(io, config_path, STARTER_CONFIG) catch |err| {
-        return fail.set("Failed to write the what-changed config at \"{s}\": {s}", .{
+        try stderr.print("Failed to write the what-changed config at \"{s}\": {s}\n", .{
             config_path, try wc.files.describeOperation(allocator, err, "write", config_path),
         });
+        return error.Failed;
     };
 
     return .created;
@@ -128,7 +128,7 @@ pub fn writeStarterConfig(io: std.Io, allocator: std.mem.Allocator, cwd: []const
 // it never rewrites a line, never reorders anything, and does not touch the file at all when the
 // entry is already there.
 //
-pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const u8, fail: *Failure) wc.failure.Error!InitStep {
+pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const u8, stderr: *std.Io.Writer) !InitStep {
     const gitignore_path = try wc.files.joinPath(allocator, &.{ cwd, GITIGNORE_NAME });
 
     //
@@ -137,7 +137,7 @@ pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const 
     // whatever is actually wrong with the path.
     //
     const existing = wc.files.readFile(io, allocator, gitignore_path) catch {
-        try writeGitignore(io, allocator, gitignore_path, GITIGNORE_ENTRY ++ "\n", fail);
+        try writeGitignore(io, allocator, gitignore_path, GITIGNORE_ENTRY ++ "\n", stderr);
         return .created;
     };
 
@@ -160,7 +160,7 @@ pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const 
     const separator: []const u8 = if (existing.len == 0 or existing[existing.len - 1] == '\n') "" else "\n";
     const updated = try std.fmt.allocPrint(allocator, "{s}{s}{s}\n", .{ existing, separator, GITIGNORE_ENTRY });
 
-    try writeGitignore(io, allocator, gitignore_path, updated, fail);
+    try writeGitignore(io, allocator, gitignore_path, updated, stderr);
     return .created;
 }
 
@@ -170,11 +170,12 @@ pub fn addGitignoreEntry(io: std.Io, allocator: std.mem.Allocator, cwd: []const 
 // Its own function because both branches above write, and a failure to write the file the user owns
 // is worth the same message either way.
 //
-fn writeGitignore(io: std.Io, allocator: std.mem.Allocator, gitignore_path: []const u8, contents: []const u8, fail: *Failure) wc.failure.Error!void {
+fn writeGitignore(io: std.Io, allocator: std.mem.Allocator, gitignore_path: []const u8, contents: []const u8, stderr: *std.Io.Writer) !void {
     wc.files.writeFile(io, gitignore_path, contents) catch |err| {
-        return fail.set("Failed to write \"{s}\": {s}", .{
+        try stderr.print("Failed to write \"{s}\": {s}\n", .{
             gitignore_path, try wc.files.describeOperation(allocator, err, "write", gitignore_path),
         });
+        return error.Failed;
     };
 }
 
@@ -185,17 +186,17 @@ fn writeGitignore(io: std.Io, allocator: std.mem.Allocator, gitignore_path: []co
 // answer to "set this project up", and a build script that runs `init` before anything else should
 // not fail on the second run.
 //
-pub fn initCommand(context: *const Context) wc.failure.Error!u8 {
-    const config_step = try writeStarterConfig(context.io, context.allocator, context.cwd, context.fail);
+pub fn initCommand(context: *const Context) !u8 {
+    const config_step = try writeStarterConfig(context.io, context.allocator, context.cwd, context.stderr);
     switch (config_step) {
-        .created => context.out.line("Wrote {s}.", .{STARTER_CONFIG_NAME}),
-        .already_present => context.out.line("This project already has a what-changed config, so none was written.", .{}),
+        .created => context.stdout.line("Wrote {s}.", .{STARTER_CONFIG_NAME}),
+        .already_present => context.stdout.line("This project already has a what-changed config, so none was written.", .{}),
     }
 
-    const gitignore_step = try addGitignoreEntry(context.io, context.allocator, context.cwd, context.fail);
+    const gitignore_step = try addGitignoreEntry(context.io, context.allocator, context.cwd, context.stderr);
     switch (gitignore_step) {
-        .created => context.out.line("Added {s} to {s}.", .{ GITIGNORE_ENTRY, GITIGNORE_NAME }),
-        .already_present => context.out.line("{s} already ignores {s}, so it was left alone.", .{ GITIGNORE_NAME, GITIGNORE_ENTRY }),
+        .created => context.stdout.line("Added {s} to {s}.", .{ GITIGNORE_ENTRY, GITIGNORE_NAME }),
+        .already_present => context.stdout.line("{s} already ignores {s}, so it was left alone.", .{ GITIGNORE_NAME, GITIGNORE_ENTRY }),
     }
 
     //
@@ -203,7 +204,7 @@ pub fn initCommand(context: *const Context) wc.failure.Error!u8 {
     // config. A project that already had one has targets of its own and nothing to edit.
     //
     if (config_step == .created) {
-        context.out.line("Edit the targets in {s}, then run: what-changed summary", .{STARTER_CONFIG_NAME});
+        context.stdout.line("Edit the targets in {s}, then run: what-changed summary", .{STARTER_CONFIG_NAME});
     }
 
     return 0;

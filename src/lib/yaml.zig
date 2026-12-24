@@ -1,10 +1,8 @@
 const std = @import("std");
 const libyaml = @import("libyaml");
 const value = @import("value.zig");
-const failure = @import("failure.zig");
 
 const Value = value.Value;
-const Failure = failure.Failure;
 
 //
 // Reading and writing YAML, for config files and `--output yaml`.
@@ -29,7 +27,7 @@ const Failure = failure.Failure;
 // The value is allocated with `allocator` and owned by the caller. Nothing is left allocated when
 // this fails.
 //
-pub fn parseOrFail(allocator: std.mem.Allocator, text: []const u8, description: []const u8, fail: *Failure) failure.Error!Value {
+pub fn parseOrFail(allocator: std.mem.Allocator, text: []const u8, description: []const u8, stderr: *std.Io.Writer) !Value {
     var parser: libyaml.yaml_parser_t = undefined;
     if (libyaml.yaml_parser_initialize(&parser) == 0) {
         return error.OutOfMemory;
@@ -39,11 +37,11 @@ pub fn parseOrFail(allocator: std.mem.Allocator, text: []const u8, description: 
     libyaml.yaml_parser_set_input_string(&parser, text.ptr, text.len);
 
     var stream_start: libyaml.yaml_event_t = undefined;
-    try __nextEvent(&parser, &stream_start, description, fail);
+    try __nextEvent(&parser, &stream_start, description, stderr);
     libyaml.yaml_event_delete(&stream_start);
 
     var document_start: libyaml.yaml_event_t = undefined;
-    try __nextEvent(&parser, &document_start, description, fail);
+    try __nextEvent(&parser, &document_start, description, stderr);
     defer libyaml.yaml_event_delete(&document_start);
 
     if (document_start.type == libyaml.YAML_STREAM_END_EVENT) {
@@ -51,25 +49,25 @@ pub fn parseOrFail(allocator: std.mem.Allocator, text: []const u8, description: 
     }
 
     var root_event: libyaml.yaml_event_t = undefined;
-    try __nextEvent(&parser, &root_event, description, fail);
+    try __nextEvent(&parser, &root_event, description, stderr);
     defer libyaml.yaml_event_delete(&root_event);
 
-    const root = try __valueFromEvent(allocator, &parser, &root_event, description, fail);
+    const root = try __valueFromEvent(allocator, &parser, &root_event, description, stderr);
     errdefer __freeValue(allocator, root);
 
     var document_end: libyaml.yaml_event_t = undefined;
-    try __nextEvent(&parser, &document_end, description, fail);
+    try __nextEvent(&parser, &document_end, description, stderr);
     libyaml.yaml_event_delete(&document_end);
 
     var after: libyaml.yaml_event_t = undefined;
-    try __nextEvent(&parser, &after, description, fail);
+    try __nextEvent(&parser, &after, description, stderr);
     defer libyaml.yaml_event_delete(&after);
 
     if (after.type != libyaml.YAML_STREAM_END_EVENT) {
         return __failAtMark(
             after.start_mark,
             description,
-            fail,
+            stderr,
             "more than one document in the file, which what-changed does not support",
             .{},
         );
@@ -85,8 +83,8 @@ pub fn __nextEvent(
     parser: *libyaml.yaml_parser_t,
     event: *libyaml.yaml_event_t,
     description: []const u8,
-    fail: *Failure,
-) failure.Error!void {
+    stderr: *std.Io.Writer,
+) !void {
     if (libyaml.yaml_parser_parse(parser, event) != 0) {
         return;
     }
@@ -98,7 +96,7 @@ pub fn __nextEvent(
     if (parser.problem != null) {
         problem = std.mem.span(parser.problem);
     }
-    return __failAtMark(parser.problem_mark, description, fail, "{s}", .{problem});
+    return __failAtMark(parser.problem_mark, description, stderr, "{s}", .{problem});
 }
 
 //
@@ -107,12 +105,13 @@ pub fn __nextEvent(
 pub fn __failAtMark(
     mark: libyaml.yaml_mark_t,
     description: []const u8,
-    fail: *Failure,
+    stderr: *std.Io.Writer,
     comptime problem: []const u8,
     args: anytype,
-) failure.Error {
-    const format = "{s} is not valid YAML: " ++ problem ++ " at line {d}, column {d}";
-    return fail.set(format, .{description} ++ args ++ .{ mark.line + 1, mark.column + 1 });
+) error{ Failed, WriteFailed } {
+    const format = "{s} is not valid YAML: " ++ problem ++ " at line {d}, column {d}\n";
+    stderr.print(format, .{description} ++ args ++ .{ mark.line + 1, mark.column + 1 }) catch return error.WriteFailed;
+    return error.Failed;
 }
 
 //
@@ -124,8 +123,8 @@ pub fn __valueFromEvent(
     parser: *libyaml.yaml_parser_t,
     event: *const libyaml.yaml_event_t,
     description: []const u8,
-    fail: *Failure,
-) failure.Error!Value {
+    stderr: *std.Io.Writer,
+) error{ Failed, OutOfMemory, WriteFailed }!Value {
     switch (event.type) {
         libyaml.YAML_SCALAR_EVENT => {
             const scalar = event.data.scalar;
@@ -133,7 +132,7 @@ pub fn __valueFromEvent(
                 return __failAtMark(
                     event.start_mark,
                     description,
-                    fail,
+                    stderr,
                     "an anchor or tag, which what-changed does not support",
                     .{},
                 );
@@ -153,7 +152,7 @@ pub fn __valueFromEvent(
                     return __failAtMark(
                         event.start_mark,
                         description,
-                        fail,
+                        stderr,
                         "a block scalar, which what-changed does not support",
                         .{},
                     );
@@ -166,12 +165,12 @@ pub fn __valueFromEvent(
                 return __failAtMark(
                     event.start_mark,
                     description,
-                    fail,
+                    stderr,
                     "an anchor or tag, which what-changed does not support",
                     .{},
                 );
             }
-            return __sequenceValue(allocator, parser, description, fail);
+            return __sequenceValue(allocator, parser, description, stderr);
         },
         libyaml.YAML_MAPPING_START_EVENT => {
             const start = event.data.mapping_start;
@@ -179,18 +178,18 @@ pub fn __valueFromEvent(
                 return __failAtMark(
                     event.start_mark,
                     description,
-                    fail,
+                    stderr,
                     "an anchor or tag, which what-changed does not support",
                     .{},
                 );
             }
-            return __mappingValue(allocator, parser, description, fail);
+            return __mappingValue(allocator, parser, description, stderr);
         },
         libyaml.YAML_ALIAS_EVENT => {
             return __failAtMark(
                 event.start_mark,
                 description,
-                fail,
+                stderr,
                 "an alias, which what-changed does not support",
                 .{},
             );
@@ -199,7 +198,7 @@ pub fn __valueFromEvent(
             return __failAtMark(
                 event.start_mark,
                 description,
-                fail,
+                stderr,
                 "an unexpected part of the document",
                 .{},
             );
@@ -214,21 +213,21 @@ pub fn __sequenceValue(
     allocator: std.mem.Allocator,
     parser: *libyaml.yaml_parser_t,
     description: []const u8,
-    fail: *Failure,
-) failure.Error!Value {
+    stderr: *std.Io.Writer,
+) !Value {
     var array = value.newArray(allocator);
     errdefer __freeValue(allocator, .{ .array = array });
 
     while (true) {
         var event: libyaml.yaml_event_t = undefined;
-        try __nextEvent(parser, &event, description, fail);
+        try __nextEvent(parser, &event, description, stderr);
         defer libyaml.yaml_event_delete(&event);
 
         if (event.type == libyaml.YAML_SEQUENCE_END_EVENT) {
             return .{ .array = array };
         }
 
-        const item = try __valueFromEvent(allocator, parser, &event, description, fail);
+        const item = try __valueFromEvent(allocator, parser, &event, description, stderr);
         errdefer __freeValue(allocator, item);
 
         try array.append(item);
@@ -245,14 +244,14 @@ pub fn __mappingValue(
     allocator: std.mem.Allocator,
     parser: *libyaml.yaml_parser_t,
     description: []const u8,
-    fail: *Failure,
-) failure.Error!Value {
+    stderr: *std.Io.Writer,
+) !Value {
     var object: std.json.ObjectMap = .empty;
     errdefer __freeValue(allocator, .{ .object = object });
 
     while (true) {
         var key_event: libyaml.yaml_event_t = undefined;
-        try __nextEvent(parser, &key_event, description, fail);
+        try __nextEvent(parser, &key_event, description, stderr);
         defer libyaml.yaml_event_delete(&key_event);
 
         if (key_event.type == libyaml.YAML_MAPPING_END_EVENT) {
@@ -262,7 +261,7 @@ pub fn __mappingValue(
             return __failAtMark(
                 key_event.start_mark,
                 description,
-                fail,
+                stderr,
                 "a key that is not a plain string, which what-changed does not support",
                 .{},
             );
@@ -274,7 +273,7 @@ pub fn __mappingValue(
             return __failAtMark(
                 key_event.start_mark,
                 description,
-                fail,
+                stderr,
                 "the key \"{s}\" appears twice",
                 .{key_text},
             );
@@ -284,7 +283,7 @@ pub fn __mappingValue(
         errdefer allocator.free(key);
 
         var value_event: libyaml.yaml_event_t = undefined;
-        try __nextEvent(parser, &value_event, description, fail);
+        try __nextEvent(parser, &value_event, description, stderr);
         defer libyaml.yaml_event_delete(&value_event);
 
         const entry_value = try __valueFromEvent(
@@ -292,7 +291,7 @@ pub fn __mappingValue(
             parser,
             &value_event,
             description,
-            fail,
+            stderr,
         );
         errdefer __freeValue(allocator, entry_value);
 
@@ -304,7 +303,7 @@ pub fn __mappingValue(
 // Turns an unquoted scalar into a value, recognising the handful of words and number formats YAML
 // gives a meaning to and treating everything else as a string. The value is owned by the caller.
 //
-pub fn __plainScalar(allocator: std.mem.Allocator, text: []const u8) failure.Error!Value {
+pub fn __plainScalar(allocator: std.mem.Allocator, text: []const u8) !Value {
     if (isNull(text)) {
         return .null;
     }
@@ -411,7 +410,6 @@ pub fn looksLikeFloat(text: []const u8) bool {
 
     return digits > 0 and dots <= 1;
 }
-
 
 //
 // True when a string has to be quoted to survive a round trip through YAML.

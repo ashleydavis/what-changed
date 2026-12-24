@@ -72,7 +72,7 @@ test "versionCommand refuses an unknown format" {
 
     const context = scenario.context(testing.io);
     try testing.expectError(error.Failed, version.versionCommand(&context, "xml"));
-    try testing.expect(std.mem.indexOf(u8, scenario.fail.text(), "Unknown --output format") != null);
+    try testing.expect(std.mem.indexOf(u8, scenario.errors.written(), "Unknown --output format") != null);
 }
 
 test "buildVersionCommand declares only --output" {

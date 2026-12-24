@@ -13,7 +13,7 @@ const ReportOptions = wc.run.ReportOptions;
 //
 // Prints every file that differs from the baseline.
 //
-pub fn changesCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn changesCommand(context: *const Context, options: ReportOptions) !u8 {
     return wc.run.compareFileTree(context, .{ .options = options, .mode = .files });
 }
 

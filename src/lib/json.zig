@@ -1,9 +1,7 @@
 const std = @import("std");
 const value = @import("value.zig");
-const failure = @import("failure.zig");
 
 const Value = value.Value;
-const Failure = failure.Failure;
 
 //
 // Reading and writing JSON.
@@ -70,11 +68,14 @@ pub fn stringify(allocator: std.mem.Allocator, root: Value) std.mem.Allocator.Er
 // Parses JSON text, failing with a message that names the format, for the places where malformed
 // input is an error the user has to see.
 //
-pub fn parseOrFail(allocator: std.mem.Allocator, text: []const u8, description: []const u8, fail: *Failure) failure.Error!Value {
+pub fn parseOrFail(allocator: std.mem.Allocator, text: []const u8, description: []const u8, stderr: *std.Io.Writer) !Value {
     var detail: ?[]const u8 = null;
     return parseDetailed(allocator, text, &detail) catch |err| switch (err) {
         error.OutOfMemory => error.OutOfMemory,
-        error.Syntax => fail.set("{s} is not valid JSON: {s}", .{ description, detail orelse "it is not well formed" }),
+        error.Syntax => {
+            try stderr.print("{s} is not valid JSON: {s}\n", .{ description, detail orelse "it is not well formed" });
+            return error.Failed;
+        },
     };
 }
 

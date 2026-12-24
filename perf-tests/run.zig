@@ -64,7 +64,7 @@ pub var results: std.ArrayList(BenchmarkResult) = .empty;
 // Public only so the tests in run.test.zig can reach it. Nothing else calls it.
 //
 //
-pub var out: wc.output.Output = undefined;
+pub var stdout: wc.output.Output = undefined;
 
 //
 // Starts a measurement.
@@ -94,7 +94,7 @@ pub fn elapsedMs(io: std.Io, from: i96) f64 {
 //
 fn record(allocator: std.mem.Allocator, name: []const u8, file_count: usize, milliseconds: f64) !void {
     try results.append(allocator, .{ .name = name, .file_count = file_count, .milliseconds = milliseconds });
-    out.line("  {s} at {d} files: {d:.1}ms", .{ name, file_count, milliseconds });
+    stdout.line("  {s} at {d} files: {d:.1}ms", .{ name, file_count, milliseconds });
 }
 
 //
@@ -160,7 +160,7 @@ pub fn benchmarkSize(io: std.Io, allocator: std.mem.Allocator, file_count: usize
 
     const per_file_ms = warm_ms / @as(f64, @floatFromInt(file_count));
     if (per_file_ms > WARM_BUDGET_MS_PER_FILE) {
-        out.line("  BUDGET EXCEEDED: warm hashing took {d:.4}ms per file, budget is {d}ms", .{ per_file_ms, WARM_BUDGET_MS_PER_FILE });
+        stdout.line("  BUDGET EXCEEDED: warm hashing took {d:.4}ms per file, budget is {d}ms", .{ per_file_ms, WARM_BUDGET_MS_PER_FILE });
         within_budget = false;
     }
 
@@ -214,32 +214,32 @@ pub fn measurementFor(name: []const u8, file_count: usize) ?f64 {
 fn printTable(allocator: std.mem.Allocator) !void {
     const names = try stageNames(allocator);
 
-    out.blank();
+    stdout.blank();
     try printHeader();
     for (names) |name| {
-        out.writer.print("| {s} |", .{name}) catch {};
+        stdout.writer.print("| {s} |", .{name}) catch {};
         for (TREE_SIZES) |size| {
             if (measurementFor(name, size)) |milliseconds| {
-                out.writer.print(" {d:.1}ms |", .{milliseconds}) catch {};
+                stdout.writer.print(" {d:.1}ms |", .{milliseconds}) catch {};
             } else {
-                out.writer.print("  |", .{}) catch {};
+                stdout.writer.print("  |", .{}) catch {};
             }
         }
-        out.blank();
+        stdout.blank();
     }
 
-    out.blank();
+    stdout.blank();
     try printHeader();
     for (names) |name| {
-        out.writer.print("| {s} (per file) |", .{name}) catch {};
+        stdout.writer.print("| {s} (per file) |", .{name}) catch {};
         for (TREE_SIZES) |size| {
             if (measurementFor(name, size)) |milliseconds| {
-                out.writer.print(" {d:.2}us |", .{milliseconds / @as(f64, @floatFromInt(size)) * 1000}) catch {};
+                stdout.writer.print(" {d:.2}us |", .{milliseconds / @as(f64, @floatFromInt(size)) * 1000}) catch {};
             } else {
-                out.writer.print("  |", .{}) catch {};
+                stdout.writer.print("  |", .{}) catch {};
             }
         }
-        out.blank();
+        stdout.blank();
     }
 }
 
@@ -247,17 +247,17 @@ fn printTable(allocator: std.mem.Allocator) !void {
 // Prints the two header rows a markdown table needs.
 //
 fn printHeader() !void {
-    out.writer.print("| Stage |", .{}) catch {};
+    stdout.writer.print("| Stage |", .{}) catch {};
     for (TREE_SIZES) |size| {
-        out.writer.print(" {d} files |", .{size}) catch {};
+        stdout.writer.print(" {d} files |", .{size}) catch {};
     }
-    out.blank();
+    stdout.blank();
 
-    out.writer.print("| --- |", .{}) catch {};
+    stdout.writer.print("| --- |", .{}) catch {};
     for (TREE_SIZES) |_| {
-        out.writer.print(" --- |", .{}) catch {};
+        stdout.writer.print(" --- |", .{}) catch {};
     }
-    out.blank();
+    stdout.blank();
 }
 
 //
@@ -268,29 +268,29 @@ pub fn main(init: std.process.Init) !u8 {
 
     var buffer: [64 * 1024]u8 = undefined;
     var stdout_file = std.Io.File.stdout().writer(init.io, &buffer);
-    out = .{ .writer = &stdout_file.interface };
+    stdout = .{ .writer = &stdout_file.interface };
 
-    out.line("what-changed performance benchmarks", .{});
-    out.line("File size: {d} bytes. Warm budget: {d}ms per file.", .{ FILE_SIZE_BYTES, WARM_BUDGET_MS_PER_FILE });
-    out.blank();
+    stdout.line("what-changed performance benchmarks", .{});
+    stdout.line("File size: {d} bytes. Warm budget: {d}ms per file.", .{ FILE_SIZE_BYTES, WARM_BUDGET_MS_PER_FILE });
+    stdout.blank();
 
     var all_within_budget = true;
     for (TREE_SIZES) |file_count| {
-        out.line("{d} files:", .{file_count});
+        stdout.line("{d} files:", .{file_count});
         const within_budget = try benchmarkSize(init.io, allocator, file_count);
         all_within_budget = all_within_budget and within_budget;
-        out.blank();
+        stdout.blank();
     }
 
     try printTable(allocator);
 
-    out.blank();
+    stdout.blank();
     if (!all_within_budget) {
-        out.line("FAIL: at least one stage exceeded its budget.", .{});
+        stdout.line("FAIL: at least one stage exceeded its budget.", .{});
         stdout_file.interface.flush() catch {};
         return 1;
     }
-    out.line("PASS: every stage within budget.", .{});
+    stdout.line("PASS: every stage within budget.", .{});
 
     stdout_file.interface.flush() catch {};
     return 0;

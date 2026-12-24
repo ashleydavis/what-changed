@@ -1,52 +1,40 @@
 const std = @import("std");
 const value = @import("value.zig");
 const output = @import("output.zig");
-const failure = @import("failure.zig");
-const Failure = failure.Failure;
 const testing = std.testing;
 
 test "parseOutputFormat defaults to text when nothing is given" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    var fail = Failure.init(arena.allocator());
-    try testing.expectEqual(output.OutputFormat.text, try output.parseOutputFormat(null, &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectEqual(output.OutputFormat.text, try output.parseOutputFormat(null, &errors.writer));
 }
 
 test "parseOutputFormat accepts every format it lists" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    var fail = Failure.init(arena.allocator());
-    try testing.expectEqual(output.OutputFormat.text, try output.parseOutputFormat("text", &fail));
-    try testing.expectEqual(output.OutputFormat.json, try output.parseOutputFormat("json", &fail));
-    try testing.expectEqual(output.OutputFormat.yaml, try output.parseOutputFormat("yaml", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectEqual(output.OutputFormat.text, try output.parseOutputFormat("text", &errors.writer));
+    try testing.expectEqual(output.OutputFormat.json, try output.parseOutputFormat("json", &errors.writer));
+    try testing.expectEqual(output.OutputFormat.yaml, try output.parseOutputFormat("yaml", &errors.writer));
 }
 
 test "parseOutputFormat ignores case" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    var fail = Failure.init(arena.allocator());
-    try testing.expectEqual(output.OutputFormat.json, try output.parseOutputFormat("JSON", &fail));
-    try testing.expectEqual(output.OutputFormat.yaml, try output.parseOutputFormat("Yaml", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectEqual(output.OutputFormat.json, try output.parseOutputFormat("JSON", &errors.writer));
+    try testing.expectEqual(output.OutputFormat.yaml, try output.parseOutputFormat("Yaml", &errors.writer));
 }
 
 test "parseOutputFormat refuses an unknown format and names the accepted ones" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    var fail = Failure.init(arena.allocator());
-    try testing.expectError(error.Failed, output.parseOutputFormat("xml", &fail));
-    try testing.expectEqualStrings("Unknown --output format \"xml\". Use one of: text, json, yaml.", fail.text());
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, output.parseOutputFormat("xml", &errors.writer));
+    try testing.expectEqualStrings("Unknown --output format \"xml\". Use one of: text, json, yaml.\n", errors.written());
 }
 
 test "parseOutputFormat refuses an empty format" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    var fail = Failure.init(arena.allocator());
-    try testing.expectError(error.Failed, output.parseOutputFormat("", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, output.parseOutputFormat("", &errors.writer));
 }
 
 test "renderStructured renders json and yaml from the same object" {
@@ -83,11 +71,11 @@ test "printStructured writes the rendering and one newline" {
     try root.put(allocator, "targets", .{ .array = value.newArray(allocator) });
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var out = output.Output{ .writer = &captured.writer };
-    try output.printStructured(allocator, &out, .{ .object = root }, .yaml);
+    var stdout = output.Output{ .writer = &captured.writer };
+    try output.printStructured(allocator, &stdout, .{ .object = root }, .yaml);
 
     try testing.expectEqualStrings("targets: []\n", captured.written());
-    try testing.expect(!out.failed);
+    try testing.expect(!stdout.failed);
 }
 
 test "Output writes lines and blank lines" {
@@ -96,12 +84,12 @@ test "Output writes lines and blank lines" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var out = output.Output{ .writer = &captured.writer };
+    var stdout = output.Output{ .writer = &captured.writer };
 
-    out.line("first {d}", .{1});
-    out.blank();
-    out.line("last", .{});
+    stdout.line("first {d}", .{1});
+    stdout.blank();
+    stdout.line("last", .{});
 
     try testing.expectEqualStrings("first 1\n\nlast\n", captured.written());
-    try testing.expect(!out.failed);
+    try testing.expect(!stdout.failed);
 }

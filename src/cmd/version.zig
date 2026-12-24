@@ -17,10 +17,10 @@ const Context = wc.run.Context;
 // A build from source reports "dev" for all of it, which is the answer that is actually true: there
 // is no tag or commit that produced it.
 //
-pub fn versionCommand(context: *const Context, output: ?[]const u8) wc.failure.Error!u8 {
+pub fn versionCommand(context: *const Context, output: ?[]const u8) !u8 {
     const allocator = context.allocator;
 
-    const format = try wc.output.parseOutputFormat(output, context.fail);
+    const format = try wc.output.parseOutputFormat(output, context.stderr);
     const is_built = !std.mem.eql(u8, wc.version.build_metadata.commit_hash, "dev");
 
     if (format != .text) {
@@ -29,23 +29,23 @@ pub fn versionCommand(context: *const Context, output: ?[]const u8) wc.failure.E
         try object.put(allocator, "commitHash", wc.value.str(wc.version.build_metadata.commit_hash));
         try object.put(allocator, "buildDate", wc.value.str(wc.version.build_metadata.build_date));
         try object.put(allocator, "isPreRelease", wc.value.boolean(wc.version.build_metadata.is_pre_release));
-        try wc.output.printStructured(allocator, context.out, .{ .object = object }, format);
+        try wc.output.printStructured(allocator, context.stdout, .{ .object = object }, format);
         return 0;
     }
 
-    context.out.line("what-changed {s}", .{wc.version.version});
+    context.stdout.line("what-changed {s}", .{wc.version.version});
 
     if (is_built) {
         const commit = wc.version.build_metadata.commit_hash;
-        context.out.line("Commit: {s}", .{commit[0..@min(8, commit.len)]});
+        context.stdout.line("Commit: {s}", .{commit[0..@min(8, commit.len)]});
         if (!std.mem.eql(u8, wc.version.build_metadata.build_date, "development")) {
-            context.out.line("Built: {s}", .{wc.version.build_metadata.build_date});
+            context.stdout.line("Built: {s}", .{wc.version.build_metadata.build_date});
         }
         if (wc.version.build_metadata.is_pre_release) {
-            context.out.line("Type: pre-release build", .{});
+            context.stdout.line("Type: pre-release build", .{});
         }
     } else {
-        context.out.line("Built from source, not from a release.", .{});
+        context.stdout.line("Built from source, not from a release.", .{});
     }
 
     return 0;

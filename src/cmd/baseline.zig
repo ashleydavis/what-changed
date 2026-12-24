@@ -6,7 +6,6 @@ const commander = wc.commander;
 const Command = commander.Command;
 const Context = wc.run.Context;
 const ReportOptions = wc.run.ReportOptions;
-const Failure = wc.failure.Failure;
 
 //
 // The `baseline` command and its subcommands.
@@ -18,44 +17,45 @@ const Failure = wc.failure.Failure;
 //
 // Resolves the baseline file the config points at.
 //
-pub fn resolveBaselinePath(context: *const Context, options: ReportOptions) wc.failure.Error![]const u8 {
-    const config_path = try wc.config.resolveConfigPath(context.io, context.allocator, options.config, context.cwd, context.fail);
+pub fn resolveBaselinePath(context: *const Context, options: ReportOptions) ![]const u8 {
+    const config_path = try wc.config.resolveConfigPath(context.io, context.allocator, options.config, context.cwd, context.stderr);
     const root_dir = wc.files.dirName(config_path);
-    const config = try wc.config.loadConfig(context.io, context.allocator, config_path, context.fail);
+    const config = try wc.config.loadConfig(context.io, context.allocator, config_path, context.stderr);
     return wc.files.resolvePath(context.allocator, root_dir, config.baseline_path);
 }
 
 //
 // Records what the named targets currently watch as their baseline. With no names, every target.
 //
-pub fn baselineSetCommand(context: *const Context, options: ReportOptions, target_names: []const []const u8) wc.failure.Error!u8 {
+pub fn baselineSetCommand(context: *const Context, options: ReportOptions, target_names: []const []const u8) !u8 {
     return wc.run.runBaseline(context, options, target_names);
 }
 
 //
 // Forgets the baseline, so the next report treats every file as new.
 //
-pub fn baselineResetCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn baselineResetCommand(context: *const Context, options: ReportOptions) !u8 {
     const baseline_path = try resolveBaselinePath(context, options);
 
     wc.baseline_store.baselineReset(context.io, context.allocator, baseline_path) catch |err| {
-        return context.fail.set("Failed to reset the baseline at \"{s}\": {s}", .{ baseline_path, wc.files.describeError(err) });
+        try context.stderr.print("Failed to reset the baseline at \"{s}\": {s}\n", .{ baseline_path, wc.files.describeError(err) });
+        return error.Failed;
     };
 
-    context.out.line("Baseline reset. The next report will treat every file as new.", .{});
+    context.stdout.line("Baseline reset. The next report will treat every file as new.", .{});
     return 0;
 }
 
 //
 // Says where the baseline is kept and how much is in it.
 //
-pub fn baselineShowCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn baselineShowCommand(context: *const Context, options: ReportOptions) !u8 {
     const allocator = context.allocator;
 
     const baseline_path = try resolveBaselinePath(context, options);
     const loaded = try wc.baseline_store.loadBaseline(context.io, allocator, baseline_path);
     var baseline = loaded.baseline;
-    const format = try wc.output.parseOutputFormat(options.output, context.fail);
+    const format = try wc.output.parseOutputFormat(options.output, context.stderr);
 
     const target_names = try allocator.dupe([]const u8, baseline.targets.keys());
     std.mem.sort([]const u8, target_names, {}, wc.file_hashes.lessThanPath);
@@ -73,11 +73,11 @@ pub fn baselineShowCommand(context: *const Context, options: ReportOptions) wc.f
         try object.put(allocator, "baselinePath", wc.value.str(baseline_path));
         try object.put(allocator, "status", wc.value.str(loaded.source.statusText()));
         try object.put(allocator, "targets", .{ .array = targets });
-        try wc.output.printStructured(allocator, context.out, .{ .object = object }, format);
+        try wc.output.printStructured(allocator, context.stdout, .{ .object = object }, format);
         return 0;
     }
 
-    context.out.line("Baseline file: {s}", .{baseline_path});
+    context.stdout.line("Baseline file: {s}", .{baseline_path});
 
     //
     // Said before anything about targets, because it explains why there are none to report. Without
@@ -85,12 +85,12 @@ pub fn baselineShowCommand(context: *const Context, options: ReportOptions) wc.f
     // written, which is the one thing this command exists to tell apart.
     //
     if (describeUnusable(loaded.source)) |problem| {
-        context.out.line("{s} Everything counts as changed until it is fixed or reset.", .{problem});
+        context.stdout.line("{s} Everything counts as changed until it is fixed or reset.", .{problem});
         return 0;
     }
 
     if (target_names.len == 0) {
-        context.out.line("No target has been captured yet, so everything counts as changed.", .{});
+        context.stdout.line("No target has been captured yet, so everything counts as changed.", .{});
         return 0;
     }
 
@@ -98,9 +98,9 @@ pub fn baselineShowCommand(context: *const Context, options: ReportOptions) wc.f
     // One line per target rather than one per file. The file lists are per target and overlap
     // heavily, so printing them all would be thousands of lines saying the same thing repeatedly.
     //
-    context.out.line("{d} target(s) captured:", .{target_names.len});
+    context.stdout.line("{d} target(s) captured:", .{target_names.len});
     for (target_names) |name| {
-        context.out.line("  {s}: {d} file(s)", .{ name, baseline.targets.get(name).?.count() });
+        context.stdout.line("  {s}: {d} file(s)", .{ name, baseline.targets.get(name).?.count() });
     }
     return 0;
 }
@@ -135,10 +135,10 @@ pub fn baselineCommand(context: *const Context) *Command {
         .argument("[target names...]", "The targets to capture. With none, every target in the config is captured.")
         .option("--config <path>", "The config file to read. Defaults to what-changed.yaml, .yml or .json in the working directory.", null)
         .addHelpText("after",
-        \\
-        \\Capture one target only after that target has actually passed. Capturing a target says "this suite
-        \\passed against these files", so capturing one that did not run marks it as up to date when it is not.
-    )
+            \\
+            \\Capture one target only after that target has actually passed. Capturing a target says "this suite
+            \\passed against these files", so capturing one that did not run marks it as up to date when it is not.
+        )
         .action(context, captureAction);
 
     _ = cmd.command("reset")

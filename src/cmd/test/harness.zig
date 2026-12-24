@@ -2,7 +2,6 @@ const std = @import("std");
 const wc = @import("what-changed");
 
 const Context = wc.run.Context;
-const Failure = wc.failure.Failure;
 const Output = wc.output.Output;
 
 //
@@ -28,14 +27,14 @@ var file_list: []const []const u8 = &.{};
 // Public only so the tests in harness.test.zig can reach it. Nothing else calls it.
 //
 //
-pub fn listFromScenario(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, fail: *Failure) wc.failure.Error![][]const u8 {
+pub fn listFromScenario(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     _ = io;
     _ = environ;
     _ = root_dir;
     // Named because this stands in for `wc.list_files.listRepoFiles`, whose signature it has to
     // match to be assigned to the same function pointer. Nothing here can fail, so nothing records
     // a reason.
-    _ = fail;
+    _ = stderr;
     return allocator.dupe([]const u8, file_list);
 }
 
@@ -46,8 +45,8 @@ pub const Scenario = struct {
     arena: std.heap.ArenaAllocator,
     temporary: wc.files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
-    out: Output,
-    fail: Failure,
+    stdout: Output,
+    errors: std.Io.Writer.Allocating,
 
     //
     // Empty, because the scenario's lister never spawns anything. Held here so the context can point
@@ -64,15 +63,15 @@ pub const Scenario = struct {
             .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
             .temporary = undefined,
             .captured = undefined,
-            .out = undefined,
-            .fail = undefined,
+            .stdout = undefined,
+            .errors = undefined,
             .environ = undefined,
         };
         scenario.temporary = try wc.files.TemporaryDir.create(io, std.testing.allocator);
         scenario.environ = std.process.Environ.Map.init(scenario.arena.allocator());
         scenario.captured = std.Io.Writer.Allocating.init(scenario.arena.allocator());
-        scenario.out = .{ .writer = &scenario.captured.writer };
-        scenario.fail = Failure.init(scenario.arena.allocator());
+        scenario.stdout = .{ .writer = &scenario.captured.writer };
+        scenario.errors = .init(std.testing.allocator);
         file_list = &.{};
         return scenario;
     }
@@ -82,6 +81,7 @@ pub const Scenario = struct {
     //
     pub fn destroy(self: *Scenario, io: std.Io) void {
         self.temporary.destroy(io, std.testing.allocator);
+        self.errors.deinit();
         self.arena.deinit();
         std.testing.allocator.destroy(self);
     }
@@ -133,8 +133,8 @@ pub const Scenario = struct {
             .cwd = self.temporary.path,
             .list_files = listFromScenario,
             .platform = platform,
-            .out = &self.out,
-            .fail = &self.fail,
+            .stdout = &self.stdout,
+            .stderr = &self.errors.writer,
         };
     }
 

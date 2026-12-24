@@ -1,8 +1,5 @@
 const std = @import("std");
-const failure = @import("failure.zig");
 const file_hashes = @import("file_hashes.zig");
-
-const Failure = failure.Failure;
 
 //
 // The most output `git ls-files` may produce before this gives up.
@@ -21,7 +18,7 @@ const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 // directory whose contents the caller chose. listRepoFiles below is the one the CLI supplies, and it
 // is the only implementation that ships.
 //
-pub const FileLister = *const fn (io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, fail: *Failure) failure.Error![][]const u8;
+pub const FileLister = *const fn (io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) error{ Failed, OutOfMemory, WriteFailed }![][]const u8;
 
 //
 // Lists every file in the working tree that git would consider part of the project: tracked files
@@ -29,8 +26,8 @@ pub const FileLister = *const fn (io: std.Io, environ: *const std.process.Enviro
 // .gitignore semantics without hand-writing an ignore matcher, at the cost of requiring the project
 // to be a git repository.
 //
-pub fn listRepoFiles(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, fail: *Failure) failure.Error![][]const u8 {
-    return parseGitFileList(allocator, try runGitLsFiles(io, environ, allocator, root_dir, fail));
+pub fn listRepoFiles(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+    return parseGitFileList(allocator, try runGitLsFiles(io, environ, allocator, root_dir, stderr));
 }
 
 //
@@ -101,7 +98,7 @@ pub fn parseGitFileList(allocator: std.mem.Allocator, stdout: []const u8) std.me
 // in the signature saying it could. `std.process.run` inherits the parent's environment when this is
 // left unset, which is the behaviour being removed.
 //
-pub fn runGitLsFiles(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, fail: *Failure) failure.Error![]const u8 {
+pub fn runGitLsFiles(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![]const u8 {
     const result = std.process.run(allocator, io, .{
         .argv = &.{ "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard" },
         .cwd = .{ .path = root_dir },
@@ -111,18 +108,23 @@ pub fn runGitLsFiles(io: std.Io, environ: *const std.process.Environ.Map, alloca
         // git could not be started at all, which usually means it is not installed. Named as such
         // rather than reported as an exit code, because there was no exit.
         //
-        return fail.set("git ls-files failed in \"{s}\": {s}", .{ root_dir, @errorName(err) });
+        try stderr.print("git ls-files failed in \"{s}\": {s}\n", .{ root_dir, @errorName(err) });
+        return error.Failed;
     };
 
     switch (result.term) {
         .exited => |code| {
             if (code != 0) {
-                return fail.set("git ls-files failed in \"{s}\" with exit code {d}: {s}", .{
+                try stderr.print("git ls-files failed in \"{s}\" with exit code {d}: {s}\n", .{
                     root_dir, code, std.mem.trim(u8, result.stderr, " \t\r\n"),
                 });
+                return error.Failed;
             }
         },
-        else => return fail.set("git ls-files failed in \"{s}\": it was killed before it finished", .{root_dir}),
+        else => {
+            try stderr.print("git ls-files failed in \"{s}\": it was killed before it finished\n", .{root_dir});
+            return error.Failed;
+        },
     }
 
     return result.stdout;

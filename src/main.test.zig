@@ -2,7 +2,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const main = @import("main.zig");
 const commander = wc.commander;
-const Failure = wc.failure.Failure;
 const testing = std.testing;
 const harness = @import("cmd/test/harness.zig");
 const wc = @import("what-changed");
@@ -22,29 +21,6 @@ test "platformName uses the names a config is written against" {
         .windows => try testing.expectEqualStrings("win32", name),
         else => {},
     }
-}
-
-test "reportFailure prints the message and exits non-zero" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    var fail = Failure.init(arena.allocator());
-    _ = fail.set("what-changed config field \"targets\" must be a non-empty array, got []", .{}) catch {};
-
-    var captured = std.Io.Writer.Allocating.init(arena.allocator());
-    try testing.expectEqual(@as(u8, 1), main.reportFailure(&fail, &captured.writer));
-    try testing.expectEqualStrings("what-changed config field \"targets\" must be a non-empty array, got []\n", captured.written());
-}
-
-test "reportFailure says something even when nothing was recorded" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-
-    var fail = Failure.init(arena.allocator());
-    var captured = std.Io.Writer.Allocating.init(arena.allocator());
-
-    try testing.expectEqual(@as(u8, 1), main.reportFailure(&fail, &captured.writer));
-    try testing.expect(captured.written().len > 1);
 }
 
 test "buildProgram declares every command the tool has" {
@@ -137,5 +113,5 @@ test "an action's failure comes back as a refusal with its own message" {
     var runner = commander.Program{ .out = &captured.writer };
 
     try testing.expectError(error.Refused, commander.parse(&runner, main.buildProgram(&context), &.{ "summary", "--output", "xml" }));
-    try testing.expect(std.mem.indexOf(u8, scenario.fail.text(), "Unknown --output format") != null);
+    try testing.expect(std.mem.indexOf(u8, scenario.errors.written(), "Unknown --output format") != null);
 }

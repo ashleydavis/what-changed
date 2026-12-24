@@ -1,18 +1,18 @@
 const std = @import("std");
 const value = @import("value.zig");
 const yaml = @import("yaml.zig");
-const failure = @import("failure.zig");
+const libyaml = @import("libyaml");
 const Value = value.Value;
-const Failure = failure.Failure;
 const testing = std.testing;
 
 //
 // Parses text in a test, failing the test with the syntax error's own words if it will not parse.
 //
 pub fn parseForTest(allocator: std.mem.Allocator, text: []const u8) !Value {
-    var fail = Failure.init(allocator);
-    return yaml.parseOrFail(allocator, text, "test YAML", &fail) catch |caught| {
-        std.debug.print("{s}\n", .{fail.text()});
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    return yaml.parseOrFail(allocator, text, "test YAML", &errors.writer) catch |caught| {
+        std.debug.print("{s}\n", .{errors.written()});
         return caught;
     };
 }
@@ -21,10 +21,11 @@ pub fn parseForTest(allocator: std.mem.Allocator, text: []const u8) !Value {
 // Checks that text is refused, and that the message says `expected` somewhere in it.
 //
 pub fn expectRefused(allocator: std.mem.Allocator, text: []const u8, expected: []const u8) !void {
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, yaml.parseOrFail(allocator, text, "test YAML", &fail));
-    if (std.mem.indexOf(u8, fail.text(), expected) == null) {
-        std.debug.print("expected \"{s}\" in: {s}\n", .{ expected, fail.text() });
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, yaml.parseOrFail(allocator, text, "test YAML", &errors.writer));
+    if (std.mem.indexOf(u8, errors.written(), expected) == null) {
+        std.debug.print("expected \"{s}\" in: {s}\n", .{ expected, errors.written() });
         return error.TestExpectedRefusal;
     }
 }
@@ -272,10 +273,11 @@ test "parseOrFail names the format and the line" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, yaml.parseOrFail(allocator, "targets:\n  - name: alpha\n   paths: [x]\n", "what-changed config", &fail));
-    try testing.expect(std.mem.startsWith(u8, fail.text(), "what-changed config is not valid YAML: "));
-    try testing.expect(std.mem.indexOf(u8, fail.text(), "line 3") != null);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, yaml.parseOrFail(allocator, "targets:\n  - name: alpha\n   paths: [x]\n", "what-changed config", &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "what-changed config is not valid YAML: "));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "line 3") != null);
 }
 
 test "needsQuoting quotes only what would read back as something else" {
@@ -410,19 +412,15 @@ test "stringify then parse gives back the same document" {
 // test.
 //
 pub fn expect_refused_without_leaks(text: []const u8, expected: []const u8) !void {
-    var fail = Failure.init(testing.allocator);
-    defer {
-        if (fail.message) |message| {
-            testing.allocator.free(message);
-        }
-    }
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
 
     try testing.expectError(
         error.Failed,
-        yaml.parseOrFail(testing.allocator, text, "test YAML", &fail),
+        yaml.parseOrFail(testing.allocator, text, "test YAML", &errors.writer),
     );
-    if (std.mem.indexOf(u8, fail.text(), expected) == null) {
-        std.debug.print("expected \"{s}\" in: {s}\n", .{ expected, fail.text() });
+    if (std.mem.indexOf(u8, errors.written(), expected) == null) {
+        std.debug.print("expected \"{s}\" in: {s}\n", .{ expected, errors.written() });
         return error.TestExpectedRefusal;
     }
 }
@@ -443,9 +441,10 @@ test "parseOrFail refuses aliases, tags, block scalars and complex keys" {
 }
 
 test "parseOrFail reads a key with no value on the last line as null" {
-    var fail = Failure.init(testing.allocator);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
 
-    const parsed = try yaml.parseOrFail(testing.allocator, "word: alpha\nignore:\n", "test YAML", &fail);
+    const parsed = try yaml.parseOrFail(testing.allocator, "word: alpha\nignore:\n", "test YAML", &errors.writer);
     defer yaml.__freeValue(testing.allocator, parsed);
 
     try testing.expectEqualStrings("alpha", value.get(parsed, "word").?.string);
@@ -473,12 +472,8 @@ test "__plainScalar types the words and numbers YAML gives a meaning to" {
 // parse makes can be failed in turn.
 //
 pub fn parse_and_free(gpa: std.mem.Allocator) !void {
-    var fail = Failure.init(gpa);
-    defer {
-        if (fail.message) |message| {
-            gpa.free(message);
-        }
-    }
+    var errors: std.Io.Writer.Allocating = .init(gpa);
+    defer errors.deinit();
 
     const parsed = try yaml.parseOrFail(gpa,
         \\name: alpha
@@ -491,7 +486,7 @@ pub fn parse_and_free(gpa: std.mem.Allocator) !void {
         \\nested:
         \\  - key: value
         \\    more: [1, 2]
-    , "test YAML", &fail);
+    , "test YAML", &errors.writer);
     yaml.__freeValue(gpa, parsed);
 }
 
@@ -504,17 +499,19 @@ test "parseOrFail frees everything when an allocation fails" {
 // allocation made before the refusal can be failed in turn.
 //
 pub fn parse_refused(gpa: std.mem.Allocator) !void {
-    var fail = Failure.init(gpa);
-    defer {
-        if (fail.message) |message| {
-            gpa.free(message);
-        }
-    }
+    var errors: std.Io.Writer.Allocating = .init(gpa);
+    defer errors.deinit();
 
     const text = "name: a\npaths: [src, docs]\nname: b\n";
-    const parsed = yaml.parseOrFail(gpa, text, "test YAML", &fail) catch |err| switch (err) {
+    const parsed = yaml.parseOrFail(gpa, text, "test YAML", &errors.writer) catch |err| switch (err) {
         error.Failed => return,
         error.OutOfMemory => return error.OutOfMemory,
+
+        //
+        // The refusal message is written to an allocating writer, which fails this way only when
+        // its allocation fails.
+        //
+        error.WriteFailed => return error.OutOfMemory,
     };
     yaml.__freeValue(gpa, parsed);
     return error.TestExpectedRefusal;
@@ -522,4 +519,151 @@ pub fn parse_refused(gpa: std.mem.Allocator) !void {
 
 test "parseOrFail frees what it built when it refuses a document and an allocation fails" {
     try testing.checkAllAllocationFailures(testing.allocator, parse_refused, .{});
+}
+
+//
+// Gives libyaml `text` and reads the first `count` events, so a test can call a function that
+// expects those events to have been read already. The caller initialises and deletes the parser.
+//
+fn skipEvents(parser: *libyaml.yaml_parser_t, text: []const u8, count: usize, stderr: *std.Io.Writer) !void {
+    libyaml.yaml_parser_set_input_string(parser, text.ptr, text.len);
+    for (0..count) |_| {
+        var event: libyaml.yaml_event_t = undefined;
+        try yaml.__nextEvent(parser, &event, "test YAML", stderr);
+        libyaml.yaml_event_delete(&event);
+    }
+}
+
+test "__nextEvent reads the next event" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    libyaml.yaml_parser_set_input_string(&parser, "a", 1);
+    var event: libyaml.yaml_event_t = undefined;
+    try yaml.__nextEvent(&parser, &event, "test YAML", &errors.writer);
+    defer libyaml.yaml_event_delete(&event);
+
+    try testing.expectEqual(@as(c_uint, libyaml.YAML_STREAM_START_EVENT), event.type);
+    try testing.expectEqualStrings("", errors.written());
+}
+
+test "__nextEvent refuses broken YAML with libyaml's problem and where it is" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    try testing.expectError(error.Failed, skipEvents(&parser, "a: [b\n", 10, &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "test YAML is not valid YAML: "));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), " at line 2, column 1\n") != null);
+}
+
+test "__failAtMark counts the line and column from 1 and ends the message with a newline" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    const mark: libyaml.yaml_mark_t = .{ .index = 0, .line = 2, .column = 4 };
+    try testing.expectEqual(error.Failed, yaml.__failAtMark(mark, "test YAML", &errors.writer, "odd thing {d}", .{7}));
+    try testing.expectEqualStrings("test YAML is not valid YAML: odd thing 7 at line 3, column 5\n", errors.written());
+}
+
+test "__valueFromEvent builds the sequence its start event begins" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    try skipEvents(&parser, "[a, b]", 2, &errors.writer);
+    var event: libyaml.yaml_event_t = undefined;
+    try yaml.__nextEvent(&parser, &event, "test YAML", &errors.writer);
+    defer libyaml.yaml_event_delete(&event);
+
+    const built = try yaml.__valueFromEvent(testing.allocator, &parser, &event, "test YAML", &errors.writer);
+    defer yaml.__freeValue(testing.allocator, built);
+
+    try testing.expectEqual(@as(usize, 2), built.array.items.len);
+    try testing.expectEqualStrings("b", built.array.items[1].string);
+}
+
+test "__valueFromEvent refuses a scalar with an anchor" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    try skipEvents(&parser, "&x a", 2, &errors.writer);
+    var event: libyaml.yaml_event_t = undefined;
+    try yaml.__nextEvent(&parser, &event, "test YAML", &errors.writer);
+    defer libyaml.yaml_event_delete(&event);
+
+    try testing.expectError(error.Failed, yaml.__valueFromEvent(testing.allocator, &parser, &event, "test YAML", &errors.writer));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "an anchor or tag") != null);
+}
+
+test "__sequenceValue reads the items up to the end of the sequence" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    try skipEvents(&parser, "[a, [b, c]]", 3, &errors.writer);
+    const built = try yaml.__sequenceValue(testing.allocator, &parser, "test YAML", &errors.writer);
+    defer yaml.__freeValue(testing.allocator, built);
+
+    try testing.expectEqual(@as(usize, 2), built.array.items.len);
+    try testing.expectEqualStrings("c", built.array.items[1].array.items[1].string);
+}
+
+test "__sequenceValue refuses an item with a tag" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    try skipEvents(&parser, "[a, !custom b]", 3, &errors.writer);
+    try testing.expectError(error.Failed, yaml.__sequenceValue(testing.allocator, &parser, "test YAML", &errors.writer));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "an anchor or tag") != null);
+}
+
+test "__mappingValue reads the entries up to the end of the mapping" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    try skipEvents(&parser, "{a: x, b: [y]}", 3, &errors.writer);
+    const built = try yaml.__mappingValue(testing.allocator, &parser, "test YAML", &errors.writer);
+    defer yaml.__freeValue(testing.allocator, built);
+
+    try testing.expectEqual(@as(usize, 2), built.object.count());
+    try testing.expectEqualStrings("x", value.get(built, "a").?.string);
+}
+
+test "__mappingValue refuses a key that appears twice" {
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+
+    var parser: libyaml.yaml_parser_t = undefined;
+    try testing.expect(libyaml.yaml_parser_initialize(&parser) != 0);
+    defer libyaml.yaml_parser_delete(&parser);
+
+    try skipEvents(&parser, "{a: x, a: y}", 3, &errors.writer);
+    try testing.expectError(error.Failed, yaml.__mappingValue(testing.allocator, &parser, "test YAML", &errors.writer));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "the key \"a\" appears twice") != null);
 }

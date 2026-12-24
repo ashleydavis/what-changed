@@ -18,24 +18,25 @@ const ReportOptions = wc.run.ReportOptions;
 //
 // Resolves the cache directory the config points at.
 //
-pub fn resolveCacheDir(context: *const Context, options: ReportOptions) wc.failure.Error![]const u8 {
-    const config_path = try wc.config.resolveConfigPath(context.io, context.allocator, options.config, context.cwd, context.fail);
+pub fn resolveCacheDir(context: *const Context, options: ReportOptions) ![]const u8 {
+    const config_path = try wc.config.resolveConfigPath(context.io, context.allocator, options.config, context.cwd, context.stderr);
     const root_dir = wc.files.dirName(config_path);
-    const config = try wc.config.loadConfig(context.io, context.allocator, config_path, context.fail);
+    const config = try wc.config.loadConfig(context.io, context.allocator, config_path, context.stderr);
     return wc.files.resolvePath(context.allocator, root_dir, config.cache_dir);
 }
 
 //
 // Empties the file hash cache, so the next report rehashes every file.
 //
-pub fn cacheResetCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn cacheResetCommand(context: *const Context, options: ReportOptions) !u8 {
     const cache_dir = try resolveCacheDir(context, options);
 
     wc.cache_store.cacheReset(context.io, context.allocator, cache_dir) catch |err| {
-        return context.fail.set("Failed to reset the cache in \"{s}\": {s}", .{ cache_dir, wc.files.describeError(err) });
+        try context.stderr.print("Failed to reset the cache in \"{s}\": {s}\n", .{ cache_dir, wc.files.describeError(err) });
+        return error.Failed;
     };
 
-    context.out.line("Cache reset. The next report will rehash every file. The baseline is untouched.", .{});
+    context.stdout.line("Cache reset. The next report will rehash every file. The baseline is untouched.", .{});
     return 0;
 }
 
@@ -45,33 +46,33 @@ pub fn cacheResetCommand(context: *const Context, options: ReportOptions) wc.fai
 // This is only ever a speed-up. It records no baseline and changes nothing about what a later report
 // will say has changed.
 //
-pub fn cacheCaptureCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn cacheCaptureCommand(context: *const Context, options: ReportOptions) !u8 {
     return wc.run.runCacheCapture(context, options);
 }
 
 //
 // Says where the cache is kept and how much is in it.
 //
-pub fn cacheShowCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn cacheShowCommand(context: *const Context, options: ReportOptions) !u8 {
     const allocator = context.allocator;
 
     const cache_dir = try resolveCacheDir(context, options);
     var cache = try wc.cache_store.loadCache(context.io, allocator, cache_dir);
     const entry_count = cache.file_hashes.count();
-    const format = try wc.output.parseOutputFormat(options.output, context.fail);
+    const format = try wc.output.parseOutputFormat(options.output, context.stderr);
 
     if (format != .text) {
         var object: wc.value.Object = .empty;
         try object.put(allocator, "cacheDir", wc.value.str(cache_dir));
         try object.put(allocator, "entryCount", wc.value.int(@intCast(entry_count)));
-        try wc.output.printStructured(allocator, context.out, .{ .object = object }, format);
+        try wc.output.printStructured(allocator, context.stdout, .{ .object = object }, format);
         return 0;
     }
 
-    context.out.line("Cache directory: {s}", .{cache_dir});
-    context.out.line("{d} file hash(es) cached.", .{entry_count});
-    context.out.blank();
-    context.out.line("This is a file hash cache only. Resetting it changes nothing about what is reported.", .{});
+    context.stdout.line("Cache directory: {s}", .{cache_dir});
+    context.stdout.line("{d} file hash(es) cached.", .{entry_count});
+    context.stdout.blank();
+    context.stdout.line("This is a file hash cache only. Resetting it changes nothing about what is reported.", .{});
     return 0;
 }
 

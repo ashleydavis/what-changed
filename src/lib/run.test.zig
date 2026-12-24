@@ -1,7 +1,6 @@
 const std = @import("std");
 const files = @import("files.zig");
 const value = @import("value.zig");
-const failure = @import("failure.zig");
 const cache_store = @import("cache_store.zig");
 const baseline_store = @import("baseline_store.zig");
 const categorize = @import("categorize.zig");
@@ -9,7 +8,6 @@ const run = @import("run.zig");
 const changed_files = @import("changed_files.zig");
 const output_module = @import("output.zig");
 const file_hashes_test = @import("file_hashes.test.zig");
-const Failure = failure.Failure;
 const Baseline = baseline_store.Baseline;
 const ChangedFile = changed_files.ChangedFile;
 const Output = output_module.Output;
@@ -23,22 +21,23 @@ const testing = std.testing;
 //
 var fake_file_list: []const []const u8 = &.{};
 
-fn fakeLister(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, fail: *Failure) failure.Error![][]const u8 {
+fn fakeLister(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     _ = io;
     _ = environ;
     _ = root_dir;
-    _ = fail;
+    _ = stderr;
     return allocator.dupe([]const u8, fake_file_list);
 }
 
 //
 // A file lister that fails the way a directory outside a git repository does.
 //
-fn failingLister(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, fail: *Failure) failure.Error![][]const u8 {
+fn failingLister(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     _ = io;
     _ = environ;
     _ = allocator;
-    return fail.set("git ls-files failed in \"{s}\" with exit code 128: fatal: not a git repository", .{root_dir});
+    try stderr.print("git ls-files failed in \"{s}\" with exit code 128: fatal: not a git repository\n", .{root_dir});
+    return error.Failed;
 }
 
 //
@@ -49,8 +48,8 @@ const Harness = struct {
     arena: std.heap.ArenaAllocator,
     temporary: files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
-    out: Output,
-    fail: Failure,
+    stdout: Output,
+    errors: std.Io.Writer.Allocating,
 
     //
     // Empty, because the fake lister never spawns anything. Held here so the context can point at a
@@ -59,7 +58,7 @@ const Harness = struct {
     environ: std.process.Environ.Map,
 
     //
-    // Heap allocated, because `out` points at the writer inside `captured` and a copy of the struct
+    // Heap allocated, because `stdout` points at the writer inside `captured` and a copy of the struct
     // would leave that pointer aimed at the wrong place.
     //
     fn create(io: std.Io) !*Harness {
@@ -68,20 +67,21 @@ const Harness = struct {
             .arena = std.heap.ArenaAllocator.init(testing.allocator),
             .temporary = undefined,
             .captured = undefined,
-            .out = undefined,
-            .fail = undefined,
+            .stdout = undefined,
+            .errors = undefined,
             .environ = undefined,
         };
         harness.temporary = try files.TemporaryDir.create(io, std.testing.allocator);
         harness.environ = std.process.Environ.Map.init(harness.arena.allocator());
         harness.captured = std.Io.Writer.Allocating.init(harness.arena.allocator());
-        harness.out = .{ .writer = &harness.captured.writer };
-        harness.fail = Failure.init(harness.arena.allocator());
+        harness.stdout = .{ .writer = &harness.captured.writer };
+        harness.errors = .init(testing.allocator);
         return harness;
     }
 
     fn destroy(self: *Harness, io: std.Io) void {
         self.temporary.destroy(io, std.testing.allocator);
+        self.errors.deinit();
         self.arena.deinit();
         testing.allocator.destroy(self);
     }
@@ -115,8 +115,8 @@ const Harness = struct {
             .cwd = self.temporary.path,
             .list_files = fakeLister,
             .platform = platform,
-            .out = &self.out,
-            .fail = &self.fail,
+            .stdout = &self.stdout,
+            .stderr = &self.errors.writer,
         };
     }
 
@@ -339,14 +339,14 @@ test "report refuses an unknown output format" {
     const context = harness.context(testing.io, "linux");
 
     try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{ .output = "xml" }, .mode = .files }));
-    try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "Unknown --output format") != null);
+    try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "Unknown --output format") != null);
 }
 
 test "report says wrong-platform rather than unchanged, and json records it" {
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
-    try harness.project(testing.io, 
+    try harness.project(testing.io,
         \\targets:
         \\  - name: here-only
         \\    paths:
@@ -406,7 +406,7 @@ test "report fails and names the config that is not there" {
     const context = harness.context(testing.io, "linux");
 
     try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{ .config = "definitely-not-here.yaml" }, .mode = .summary }));
-    try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "definitely-not-here.yaml") != null);
+    try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "definitely-not-here.yaml") != null);
 }
 
 test "report passes on the file lister's failure" {
@@ -419,7 +419,21 @@ test "report passes on the file lister's failure" {
     context.list_files = failingLister;
 
     try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{}, .mode = .summary }));
-    try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "git ls-files failed") != null);
+    try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "git ls-files failed") != null);
+}
+
+test "report says so when the file hash cache cannot be written" {
+    var harness = try Harness.create(testing.io);
+    defer harness.destroy(testing.io);
+
+    //
+    // A file where the cache directory should be, so the cache cannot be written.
+    //
+    try harness.project(testing.io, "cacheDir: blocker\ntargets:\n  - name: unit\n    paths: [src]\n", &.{ .{ "src/a.ts", "source" }, .{ "blocker", "not a directory" } });
+    const context = harness.context(testing.io, "linux");
+
+    try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{}, .mode = .summary }));
+    try testing.expect(std.mem.startsWith(u8, harness.errors.written(), "Failed to write the file hash cache in \""));
 }
 
 test "report does not read a file twice when the cache is warm" {
@@ -492,8 +506,8 @@ test "runBaseline refuses an unknown target name and names the known ones" {
     const context = harness.context(testing.io, "linux");
 
     try testing.expectError(error.Failed, run.runBaseline(&context, .{}, &.{"nosuchtarget"}));
-    try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "\"nosuchtarget\" is not a target in") != null);
-    try testing.expect(std.mem.indexOf(u8, harness.fail.text(), "Known targets: unit, documentation") != null);
+    try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "\"nosuchtarget\" is not a target in") != null);
+    try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "Known targets: unit, documentation") != null);
 }
 
 test "runBaseline records nothing at all when one of the names is unknown" {
@@ -562,7 +576,7 @@ test "listTargets names every runnable target whatever has changed" {
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
-    try harness.project(testing.io, 
+    try harness.project(testing.io,
         \\targets:
         \\  - name: unit
         \\    paths:
@@ -693,13 +707,13 @@ test "reportTargetNames prints one name per line" {
     defer arena.deinit();
 
     var captured = std.Io.Writer.Allocating.init(arena.allocator());
-    var out = Output{ .writer = &captured.writer };
+    var stdout = Output{ .writer = &captured.writer };
 
-    run.reportTargetNames(&out, &.{ "unit", "documentation" });
+    run.reportTargetNames(&stdout, &.{ "unit", "documentation" });
     try testing.expectEqualStrings("unit\ndocumentation\n", captured.written());
 
     captured.clearRetainingCapacity();
-    run.reportTargetNames(&out, &.{});
+    run.reportTargetNames(&stdout, &.{});
     try testing.expectEqualStrings("", captured.written());
 }
 
@@ -763,7 +777,7 @@ test "adding an ignored extension does not read as a pile of deletions" {
     // Captured with markdown watched, then read back with markdown ignored. Without filtering the
     // baseline the same way as the file list, every recorded .md file would be reported as deleted.
     //
-    try harness.project(testing.io, 
+    try harness.project(testing.io,
         \\targets:
         \\  - name: unit
         \\    paths:
@@ -794,9 +808,9 @@ test "reportChangedFiles says how many were checked when nothing changed" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var out = Output{ .writer = &captured.writer };
+    var stdout = Output{ .writer = &captured.writer };
 
-    try run.reportChangedFiles(allocator, &out, &.{}, 42);
+    try run.reportChangedFiles(allocator, &stdout, &.{}, 42);
     try testing.expectEqualStrings("No files have changed since the baseline. 42 file(s) checked.\n", captured.written());
 }
 
@@ -806,9 +820,9 @@ test "reportChangedFiles lists each change and counts them" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var out = Output{ .writer = &captured.writer };
+    var stdout = Output{ .writer = &captured.writer };
 
-    try run.reportChangedFiles(allocator, &out, &.{
+    try run.reportChangedFiles(allocator, &stdout, &.{
         .{ .path = "src/a.ts", .kind = .modified, .hash = "0123456789abcdef00", .previous_hash = "old" },
     }, 4);
 
@@ -827,7 +841,7 @@ test "reportCategorizedChanges renders the whole summary view" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var out = Output{ .writer = &captured.writer };
+    var stdout = Output{ .writer = &captured.writer };
 
     var unit_changes = [_]ChangedFile{.{ .path = "src/a.ts", .kind = .added, .hash = "aaaabbbbccccdddd11", .previous_hash = "" }};
     var stray = [_]ChangedFile{.{ .path = "stray/x.ts", .kind = .added, .hash = "1111222233334444ff", .previous_hash = "" }};
@@ -838,7 +852,7 @@ test "reportCategorizedChanges renders the whole summary view" {
         .{ .name = "elsewhere-only", .watched_paths = &.{}, .applies_here = false, .ever_captured = true, .changed_files = &.{} },
     };
 
-    try run.reportCategorizedChanges(allocator, &out, .{ .targets = &targets, .unwatched_files = &stray }, &unit_changes, 9);
+    try run.reportCategorizedChanges(allocator, &stdout, .{ .targets = &targets, .unwatched_files = &stray }, &unit_changes, 9);
 
     try testing.expectEqualStrings(
         \\Changed since the baseline:
@@ -862,11 +876,11 @@ test "renderReport in text mode explains a missing baseline before listing" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var out = Output{ .writer = &captured.writer };
+    var stdout = Output{ .writer = &captured.writer };
 
     var changes = [_]ChangedFile{.{ .path = "src/a.ts", .kind = .added, .hash = "abcdef0123456789ff", .previous_hash = "" }};
 
-    try run.renderReport(allocator, &out, .{
+    try run.renderReport(allocator, &stdout, .{
         .has_baseline = false,
         .file_count = 1,
         .changes = &changes,
@@ -891,10 +905,10 @@ test "renderReport in targets mode never explains a missing baseline" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var out = Output{ .writer = &captured.writer };
+    var stdout = Output{ .writer = &captured.writer };
 
     var names = [_][]const u8{"unit"};
-    try run.renderReport(allocator, &out, .{
+    try run.renderReport(allocator, &stdout, .{
         .has_baseline = false,
         .file_count = 1,
         .changes = &.{},

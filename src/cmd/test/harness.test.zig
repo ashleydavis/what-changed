@@ -1,7 +1,6 @@
 const std = @import("std");
 const harness = @import("harness.zig");
 const wc = @import("what-changed");
-const Failure = wc.failure.Failure;
 const testing = std.testing;
 
 test "a scenario gives each test its own empty project" {
@@ -21,8 +20,9 @@ test "project writes the config and the files, and the lister reports them" {
     try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, "what-changed.yaml"));
     try testing.expect(try scenario.temporary.has(testing.io, testing.allocator, "src/a.ts"));
 
-    var fail = Failure.init(scenario.allocator());
-    const listed = try harness.listFromScenario(testing.io, &scenario.environ, scenario.allocator(), scenario.temporary.path, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const listed = try harness.listFromScenario(testing.io, &scenario.environ, scenario.allocator(), scenario.temporary.path, &errors.writer);
     try testing.expectEqual(@as(usize, 2), listed.len);
     try testing.expectEqualStrings("src/a.ts", listed[0]);
 }
@@ -31,7 +31,7 @@ test "clear forgets what was printed" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    scenario.out.line("something", .{});
+    scenario.stdout.line("something", .{});
     try testing.expectEqualStrings("something\n", scenario.printed());
 
     scenario.clear();

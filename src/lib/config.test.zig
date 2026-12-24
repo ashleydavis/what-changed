@@ -3,29 +3,30 @@ const value = @import("value.zig");
 const json = @import("json.zig");
 const files = @import("files.zig");
 const config = @import("config.zig");
-const failure = @import("failure.zig");
-const Failure = failure.Failure;
 const testing = std.testing;
 
 //
 // Parses a config in a test, so each case is one line rather than four.
 //
 fn parseForTest(allocator: std.mem.Allocator, raw_text: []const u8, format: config.ConfigFormat) !config.Config {
-    var fail = Failure.init(allocator);
-    return config.parseConfig(allocator, raw_text, format, &fail) catch |err| {
-        std.debug.print("config error: {s}\n", .{fail.text()});
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    return config.parseConfig(allocator, raw_text, format, &errors.writer) catch |err| {
+        std.debug.print("config error: {s}\n", .{errors.written()});
         return err;
     };
 }
 
 //
-// Parses a config expecting it to fail, and hands back the message it failed with.
+// Parses a config expecting it to fail, and hands back the message it failed with, allocated
+// with `allocator`.
 //
 fn failureFor(allocator: std.mem.Allocator, raw_text: []const u8, format: config.ConfigFormat) ![]const u8 {
-    var fail = Failure.init(allocator);
-    const parsed = config.parseConfig(allocator, raw_text, format, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const parsed = config.parseConfig(allocator, raw_text, format, &errors.writer);
     try testing.expectError(error.Failed, parsed);
-    return fail.text();
+    return allocator.dupe(u8, errors.written());
 }
 
 test "formatForPath reads the format off the extension" {
@@ -33,10 +34,11 @@ test "formatForPath reads the format off the extension" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    try testing.expectEqual(config.ConfigFormat.yaml, try config.formatForPath(allocator, "/x/what-changed.yaml", &fail));
-    try testing.expectEqual(config.ConfigFormat.yaml, try config.formatForPath(allocator, "/x/what-changed.yml", &fail));
-    try testing.expectEqual(config.ConfigFormat.json, try config.formatForPath(allocator, "/x/what-changed.json", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectEqual(config.ConfigFormat.yaml, try config.formatForPath(allocator, "/x/what-changed.yaml", &errors.writer));
+    try testing.expectEqual(config.ConfigFormat.yaml, try config.formatForPath(allocator, "/x/what-changed.yml", &errors.writer));
+    try testing.expectEqual(config.ConfigFormat.json, try config.formatForPath(allocator, "/x/what-changed.json", &errors.writer));
 }
 
 test "formatForPath ignores the case of the extension" {
@@ -44,9 +46,10 @@ test "formatForPath ignores the case of the extension" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    try testing.expectEqual(config.ConfigFormat.yaml, try config.formatForPath(allocator, "/x/WHAT-CHANGED.YAML", &fail));
-    try testing.expectEqual(config.ConfigFormat.json, try config.formatForPath(allocator, "/x/What-Changed.Json", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectEqual(config.ConfigFormat.yaml, try config.formatForPath(allocator, "/x/WHAT-CHANGED.YAML", &errors.writer));
+    try testing.expectEqual(config.ConfigFormat.json, try config.formatForPath(allocator, "/x/What-Changed.Json", &errors.writer));
 }
 
 test "formatForPath refuses an unrecognised extension rather than guessing" {
@@ -54,11 +57,12 @@ test "formatForPath refuses an unrecognised extension rather than guessing" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, config.formatForPath(allocator, "/x/what-changed.toml", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, config.formatForPath(allocator, "/x/what-changed.toml", &errors.writer));
     try testing.expectEqualStrings(
-        "what-changed config \"/x/what-changed.toml\" has an unrecognised extension \".toml\". Use .yaml, .yml or .json.",
-        fail.text(),
+        "what-changed config \"/x/what-changed.toml\" has an unrecognised extension \".toml\". Use .yaml, .yml or .json.\n",
+        errors.written(),
     );
 }
 
@@ -67,8 +71,9 @@ test "formatForPath refuses a file with no extension" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, config.formatForPath(allocator, "/x/what-changed", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, config.formatForPath(allocator, "/x/what-changed", &errors.writer));
 }
 
 test "parseConfigText reads both formats into the same structure" {
@@ -76,9 +81,10 @@ test "parseConfigText reads both formats into the same structure" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    const from_json = try config.parseConfigText(allocator, "{\"targets\": [{\"name\": \"a\"}]}", .json, &fail);
-    const from_yaml = try config.parseConfigText(allocator, "targets:\n  - name: a\n", .yaml, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const from_json = try config.parseConfigText(allocator, "{\"targets\": [{\"name\": \"a\"}]}", .json, &errors.writer);
+    const from_yaml = try config.parseConfigText(allocator, "targets:\n  - name: a\n", .yaml, &errors.writer);
 
     try testing.expectEqualStrings("a", value.get(value.get(from_json, "targets").?.array.items[0], "name").?.string);
     try testing.expectEqualStrings("a", value.get(value.get(from_yaml, "targets").?.array.items[0], "name").?.string);
@@ -89,13 +95,15 @@ test "parseConfigText names the format that failed" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var yaml_fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, config.parseConfigText(allocator, "targets:\n  - a\n   b: c\n", .yaml, &yaml_fail));
-    try testing.expect(std.mem.indexOf(u8, yaml_fail.text(), "not valid YAML") != null);
+    var yaml_errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer yaml_errors.deinit();
+    try testing.expectError(error.Failed, config.parseConfigText(allocator, "targets:\n  - a\n   b: c\n", .yaml, &yaml_errors.writer));
+    try testing.expect(std.mem.indexOf(u8, yaml_errors.written(), "not valid YAML") != null);
 
-    var json_fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, config.parseConfigText(allocator, "{ not json", .json, &json_fail));
-    try testing.expect(std.mem.indexOf(u8, json_fail.text(), "not valid JSON") != null);
+    var json_errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer json_errors.deinit();
+    try testing.expectError(error.Failed, config.parseConfigText(allocator, "{ not json", .json, &json_errors.writer));
+    try testing.expect(std.mem.indexOf(u8, json_errors.written(), "not valid JSON") != null);
 }
 
 test "parseConfig reads a minimal config and fills in the defaults" {
@@ -168,11 +176,11 @@ test "parseConfig refuses a document that is not an object" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config must be a JSON object, got []",
+        "what-changed config must be a JSON object, got []\n",
         try failureFor(allocator, "[]", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config must be a YAML object, got null",
+        "what-changed config must be a YAML object, got null\n",
         try failureFor(allocator, "", .yaml),
     );
 }
@@ -183,11 +191,11 @@ test "parseConfig refuses a bad cacheDir and names the field" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"cacheDir\" must be a non-empty string, got 5",
+        "what-changed config field \"cacheDir\" must be a non-empty string, got 5\n",
         try failureFor(allocator, "{\"cacheDir\": 5, \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config field \"cacheDir\" must be a non-empty string, got \"\"",
+        "what-changed config field \"cacheDir\" must be a non-empty string, got \"\"\n",
         try failureFor(allocator, "{\"cacheDir\": \"\", \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
 }
@@ -198,7 +206,7 @@ test "parseConfig refuses a bad baselinePath and names the field" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"baselinePath\" must be a non-empty string, got true",
+        "what-changed config field \"baselinePath\" must be a non-empty string, got true\n",
         try failureFor(allocator, "{\"baselinePath\": true, \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
 }
@@ -209,7 +217,7 @@ test "parseConfig refuses an always that is not an array" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"always\" must be an array, got \"package.json\"",
+        "what-changed config field \"always\" must be an array, got \"package.json\"\n",
         try failureFor(allocator, "{\"always\": \"package.json\", \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
 }
@@ -220,11 +228,11 @@ test "parseConfig refuses an absolute or climbing always path" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"always\" must hold relative paths, got \"/etc/passwd\"",
+        "what-changed config field \"always\" must hold relative paths, got \"/etc/passwd\"\n",
         try failureFor(allocator, "{\"always\": [\"/etc/passwd\"], \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config field \"always\" must not contain a \"..\" segment, got \"../outside\"",
+        "what-changed config field \"always\" must not contain a \"..\" segment, got \"../outside\"\n",
         try failureFor(allocator, "{\"always\": [\"../outside\"], \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
 }
@@ -235,7 +243,7 @@ test "parseConfig refuses a non-string always entry" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"always\" must hold non-empty strings, got 7",
+        "what-changed config field \"always\" must hold non-empty strings, got 7\n",
         try failureFor(allocator, "{\"always\": [7], \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
 }
@@ -246,19 +254,19 @@ test "parseConfig refuses a bad ignore entry" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"ignore\" entries must start with a dot, got \"md\"",
+        "what-changed config field \"ignore\" entries must start with a dot, got \"md\"\n",
         try failureFor(allocator, "{\"ignore\": [\"md\"], \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config field \"ignore\" entries must have something after the dot, got \".\"",
+        "what-changed config field \"ignore\" entries must have something after the dot, got \".\"\n",
         try failureFor(allocator, "{\"ignore\": [\".\"], \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config field \"ignore\" holds extensions, not paths, got \".md/x\"",
+        "what-changed config field \"ignore\" holds extensions, not paths, got \".md/x\"\n",
         try failureFor(allocator, "{\"ignore\": [\".md/x\"], \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config field \"ignore\" must be an array, got \".md\"",
+        "what-changed config field \"ignore\" must be an array, got \".md\"\n",
         try failureFor(allocator, "{\"ignore\": \".md\", \"targets\": [{\"name\": \"a\", \"paths\": [\"b\"]}]}", .json),
     );
 }
@@ -269,15 +277,15 @@ test "parseConfig refuses a missing or empty targets list" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"targets\" must be a non-empty array, got []",
+        "what-changed config field \"targets\" must be a non-empty array, got []\n",
         try failureFor(allocator, "targets: []", .yaml),
     );
     try testing.expectEqualStrings(
-        "what-changed config field \"targets\" must be a non-empty array, got undefined",
+        "what-changed config field \"targets\" must be a non-empty array, got undefined\n",
         try failureFor(allocator, "{}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config field \"targets\" must be a non-empty array, got \"unit\"",
+        "what-changed config field \"targets\" must be a non-empty array, got \"unit\"\n",
         try failureFor(allocator, "{\"targets\": \"unit\"}", .json),
     );
 }
@@ -288,7 +296,7 @@ test "parseConfig refuses a target that is not an object" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config target must be an object, got \"unit\"",
+        "what-changed config target must be an object, got \"unit\"\n",
         try failureFor(allocator, "{\"targets\": [\"unit\"]}", .json),
     );
 }
@@ -299,11 +307,11 @@ test "parseConfig refuses a target with no name" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config target field \"name\" must be a non-empty string, got undefined",
+        "what-changed config target field \"name\" must be a non-empty string, got undefined\n",
         try failureFor(allocator, "{\"targets\": [{\"paths\": [\"src\"]}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config target field \"name\" must be a non-empty string, got \"\"",
+        "what-changed config target field \"name\" must be a non-empty string, got \"\"\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"\", \"paths\": [\"src\"]}]}", .json),
     );
 }
@@ -314,7 +322,7 @@ test "parseConfig refuses a duplicate target name" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config has a duplicate target name \"unit\"",
+        "what-changed config has a duplicate target name \"unit\"\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"unit\", \"paths\": [\"a\"]}, {\"name\": \"unit\", \"paths\": [\"b\"]}]}", .json),
     );
 }
@@ -325,11 +333,11 @@ test "parseConfig refuses a target with no paths" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config target \"unit\" field \"paths\" must be a non-empty array, got []",
+        "what-changed config target \"unit\" field \"paths\" must be a non-empty array, got []\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"unit\", \"paths\": []}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config target \"unit\" field \"paths\" must be a non-empty array, got undefined",
+        "what-changed config target \"unit\" field \"paths\" must be a non-empty array, got undefined\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"unit\"}]}", .json),
     );
 }
@@ -340,7 +348,7 @@ test "parseConfig refuses a bad path inside a target and names the target" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config field \"target \"unit\" paths\" must not contain a \"..\" segment, got \"../x\"",
+        "what-changed config field \"target \"unit\" paths\" must not contain a \"..\" segment, got \"../x\"\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"unit\", \"paths\": [\"../x\"]}]}", .json),
     );
 }
@@ -351,15 +359,15 @@ test "parseConfig refuses bad platforms and names the target" {
     const allocator = arena.allocator();
 
     try testing.expectEqualStrings(
-        "what-changed config target \"unit\" field \"platforms\" must be an array, got \"linux\"",
+        "what-changed config target \"unit\" field \"platforms\" must be an array, got \"linux\"\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"unit\", \"paths\": [\"src\"], \"platforms\": \"linux\"}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config target \"unit\" field \"platforms\" must hold non-empty strings, got 3",
+        "what-changed config target \"unit\" field \"platforms\" must hold non-empty strings, got 3\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"unit\", \"paths\": [\"src\"], \"platforms\": [3]}]}", .json),
     );
     try testing.expectEqualStrings(
-        "what-changed config target \"unit\" field \"platforms\" must hold non-empty strings, got \"\"",
+        "what-changed config target \"unit\" field \"platforms\" must hold non-empty strings, got \"\"\n",
         try failureFor(allocator, "{\"targets\": [{\"name\": \"unit\", \"paths\": [\"src\"], \"platforms\": [\"\"]}]}", .json),
     );
 }
@@ -374,25 +382,19 @@ test "parseConfig accepts an empty platforms list, which means every platform" {
 }
 
 test "validateWatchedPath accepts a relative path inside the project" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    var fail = Failure.init(allocator);
-    try config.validateWatchedPath("src", "always", &fail);
-    try config.validateWatchedPath("packages/a/src", "always", &fail);
-    try config.validateWatchedPath("a..b", "always", &fail);
-    try config.validateWatchedPath("package.json", "always", &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try config.validateWatchedPath("src", "always", &errors.writer);
+    try config.validateWatchedPath("packages/a/src", "always", &errors.writer);
+    try config.validateWatchedPath("a..b", "always", &errors.writer);
+    try config.validateWatchedPath("package.json", "always", &errors.writer);
 }
 
 test "validateIgnoreExtension accepts a dotted extension" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    var fail = Failure.init(allocator);
-    try config.validateIgnoreExtension(".md", &fail);
-    try config.validateIgnoreExtension(".test.ts", &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try config.validateIgnoreExtension(".md", &errors.writer);
+    try config.validateIgnoreExtension(".test.ts", &errors.writer);
 }
 
 test "resolveConfigPath uses the named config, resolved against the working directory" {
@@ -402,10 +404,11 @@ test "resolveConfigPath uses the named config, resolved against the working dire
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    try testing.expectEqualStrings("/work/custom.yaml", try config.resolveConfigPath(io, allocator, "custom.yaml", "/work", &fail));
-    try testing.expectEqualStrings("/other/custom.yaml", try config.resolveConfigPath(io, allocator, "/other/custom.yaml", "/work", &fail));
-    try testing.expectEqualStrings("/work/nested/custom.yaml", try config.resolveConfigPath(io, allocator, "nested/custom.yaml", "/work", &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectEqualStrings("/work/custom.yaml", try config.resolveConfigPath(io, allocator, "custom.yaml", "/work", &errors.writer));
+    try testing.expectEqualStrings("/other/custom.yaml", try config.resolveConfigPath(io, allocator, "/other/custom.yaml", "/work", &errors.writer));
+    try testing.expectEqualStrings("/work/nested/custom.yaml", try config.resolveConfigPath(io, allocator, "nested/custom.yaml", "/work", &errors.writer));
 }
 
 test "findConfig names every name it looked for when there is none" {
@@ -418,11 +421,12 @@ test "findConfig names every name it looked for when there is none" {
     var temporary = try files.TemporaryDir.create(io, testing.allocator);
     defer temporary.destroy(io, testing.allocator);
 
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, config.findConfig(io, allocator, temporary.path, &fail));
-    try testing.expect(std.mem.indexOf(u8, fail.text(), "what-changed.yaml") != null);
-    try testing.expect(std.mem.indexOf(u8, fail.text(), "what-changed.yml") != null);
-    try testing.expect(std.mem.indexOf(u8, fail.text(), "what-changed.json") != null);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, config.findConfig(io, allocator, temporary.path, &errors.writer));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "what-changed.yaml") != null);
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "what-changed.yml") != null);
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "what-changed.json") != null);
 }
 
 test "findConfig prefers the names in the order they are listed" {
@@ -436,12 +440,13 @@ test "findConfig prefers the names in the order they are listed" {
     defer temporary.destroy(io, testing.allocator);
 
     try temporary.write(io, testing.allocator, "what-changed.json", "{}");
-    var fail = Failure.init(allocator);
-    const found_json = try config.findConfig(io, allocator, temporary.path, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const found_json = try config.findConfig(io, allocator, temporary.path, &errors.writer);
     try testing.expect(std.mem.endsWith(u8, found_json, "what-changed.json"));
 
     try temporary.write(io, testing.allocator, "what-changed.yaml", "targets: []");
-    const found_yaml = try config.findConfig(io, allocator, temporary.path, &fail);
+    const found_yaml = try config.findConfig(io, allocator, temporary.path, &errors.writer);
     try testing.expect(std.mem.endsWith(u8, found_yaml, "what-changed.yaml"));
 }
 
@@ -457,8 +462,9 @@ test "loadConfig reads a config off disk" {
 
     try temporary.write(io, testing.allocator, "what-changed.yaml", "targets:\n  - name: unit\n    paths:\n      - src\n");
 
-    var fail = Failure.init(allocator);
-    const parsed = try config.loadConfig(io, allocator, try temporary.join(allocator, "what-changed.yaml"), &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const parsed = try config.loadConfig(io, allocator, try temporary.join(allocator, "what-changed.yaml"), &errors.writer);
     try testing.expectEqualStrings("unit", parsed.targets[0].name);
 }
 
@@ -472,15 +478,16 @@ test "loadConfig names the path when the file is not there" {
     var temporary = try files.TemporaryDir.create(io, testing.allocator);
     defer temporary.destroy(io, testing.allocator);
 
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, config.loadConfig(io, allocator, try temporary.join(allocator, "missing.yaml"), &fail));
-    try testing.expect(std.mem.startsWith(u8, fail.text(), "Failed to read the what-changed config at \""));
-    try testing.expect(std.mem.indexOf(u8, fail.text(), "missing.yaml") != null);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, config.loadConfig(io, allocator, try temporary.join(allocator, "missing.yaml"), &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "Failed to read the what-changed config at \""));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "missing.yaml") != null);
 
     //
     // Worded exactly as Node words it, so a build log reads the same whichever port produced it.
     //
-    try testing.expect(std.mem.indexOf(u8, fail.text(), "ENOENT: no such file or directory, open '") != null);
+    try testing.expect(std.mem.indexOf(u8, errors.written(), "ENOENT: no such file or directory, open '") != null);
 }
 
 test "parseTarget reads one target on its own" {
@@ -491,8 +498,9 @@ test "parseTarget reads one target on its own" {
     const raw = try json.parse(allocator, "{\"name\": \"unit\", \"paths\": [\"src\"], \"platforms\": [\"linux\"]}");
 
     var seen_names: std.StringArrayHashMapUnmanaged(void) = .empty;
-    var fail = Failure.init(allocator);
-    const target = try config.parseTarget(allocator, raw, &seen_names, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const target = try config.parseTarget(allocator, raw, &seen_names, &errors.writer);
 
     try testing.expectEqualStrings("unit", target.name);
     try testing.expectEqualStrings("src", target.paths[0]);
@@ -507,17 +515,18 @@ test "parseTarget records the name it saw, so the next duplicate is caught" {
     const raw = try json.parse(allocator, "{\"name\": \"unit\", \"paths\": [\"src\"]}");
 
     var seen_names: std.StringArrayHashMapUnmanaged(void) = .empty;
-    var fail = Failure.init(allocator);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
 
-    _ = try config.parseTarget(allocator, raw, &seen_names, &fail);
+    _ = try config.parseTarget(allocator, raw, &seen_names, &errors.writer);
     try testing.expect(seen_names.contains("unit"));
 
     //
     // The same name a second time is refused. The caller keeps one set across every target, which
     // is what makes this the check for a duplicate rather than a check against itself.
     //
-    try testing.expectError(error.Failed, config.parseTarget(allocator, raw, &seen_names, &fail));
-    try testing.expectEqualStrings("what-changed config has a duplicate target name \"unit\"", fail.text());
+    try testing.expectError(error.Failed, config.parseTarget(allocator, raw, &seen_names, &errors.writer));
+    try testing.expectEqualStrings("what-changed config has a duplicate target name \"unit\"\n", errors.written());
 }
 
 test "parseTarget defaults an absent platforms list to every platform" {
@@ -528,8 +537,9 @@ test "parseTarget defaults an absent platforms list to every platform" {
     const raw = try json.parse(allocator, "{\"name\": \"unit\", \"paths\": [\"src\"]}");
 
     var seen_names: std.StringArrayHashMapUnmanaged(void) = .empty;
-    var fail = Failure.init(allocator);
-    const target = try config.parseTarget(allocator, raw, &seen_names, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const target = try config.parseTarget(allocator, raw, &seen_names, &errors.writer);
 
     try testing.expectEqual(@as(usize, 0), target.platforms.len);
 }
@@ -540,8 +550,9 @@ test "parseTarget refuses anything that is not an object" {
     const allocator = arena.allocator();
 
     var seen_names: std.StringArrayHashMapUnmanaged(void) = .empty;
-    var fail = Failure.init(allocator);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
 
-    try testing.expectError(error.Failed, config.parseTarget(allocator, value.str("unit"), &seen_names, &fail));
-    try testing.expectEqualStrings("what-changed config target must be an object, got \"unit\"", fail.text());
+    try testing.expectError(error.Failed, config.parseTarget(allocator, value.str("unit"), &seen_names, &errors.writer));
+    try testing.expectEqualStrings("what-changed config target must be an object, got \"unit\"\n", errors.written());
 }

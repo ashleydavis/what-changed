@@ -2,11 +2,9 @@ const std = @import("std");
 const value = @import("value.zig");
 const json = @import("json.zig");
 const yaml = @import("yaml.zig");
-const failure = @import("failure.zig");
 const files = @import("files.zig");
 
 const Value = value.Value;
-const Failure = failure.Failure;
 
 //
 // The config file formats the tool understands, chosen by the file's extension.
@@ -107,7 +105,7 @@ pub const Config = struct {
 // Decides which format a config file is in from its extension. An unrecognised extension is an error
 // rather than a guess: reading a YAML file as JSON would fail with a message about the wrong thing.
 //
-pub fn formatForPath(allocator: std.mem.Allocator, config_path: []const u8, fail: *Failure) failure.Error!ConfigFormat {
+pub fn formatForPath(allocator: std.mem.Allocator, config_path: []const u8, stderr: *std.Io.Writer) !ConfigFormat {
     const extension = try std.ascii.allocLowerString(allocator, std.fs.path.extension(config_path));
 
     if (std.mem.eql(u8, extension, ".yaml") or std.mem.eql(u8, extension, ".yml")) {
@@ -117,20 +115,21 @@ pub fn formatForPath(allocator: std.mem.Allocator, config_path: []const u8, fail
         return .json;
     }
 
-    return fail.set(
-        "what-changed config \"{s}\" has an unrecognised extension \"{s}\". Use .yaml, .yml or .json.",
+    try stderr.print(
+        "what-changed config \"{s}\" has an unrecognised extension \"{s}\". Use .yaml, .yml or .json.\n",
         .{ config_path, extension },
     );
+    return error.Failed;
 }
 
 //
 // Parses the raw text of a config in whichever format it is written in, and reports a syntax error
 // naming that format.
 //
-pub fn parseConfigText(allocator: std.mem.Allocator, raw_text: []const u8, format: ConfigFormat, fail: *Failure) failure.Error!Value {
+pub fn parseConfigText(allocator: std.mem.Allocator, raw_text: []const u8, format: ConfigFormat, stderr: *std.Io.Writer) !Value {
     return switch (format) {
-        .yaml => yaml.parseOrFail(allocator, raw_text, "what-changed config", fail),
-        .json => json.parseOrFail(allocator, raw_text, "what-changed config", fail),
+        .yaml => yaml.parseOrFail(allocator, raw_text, "what-changed config", stderr),
+        .json => json.parseOrFail(allocator, raw_text, "what-changed config", stderr),
     };
 }
 
@@ -139,39 +138,44 @@ pub fn parseConfigText(allocator: std.mem.Allocator, raw_text: []const u8, forma
 // for anything malformed. A wrong config must fail loudly: silently falling back to a default would
 // mean a suite quietly stops running.
 //
-pub fn parseConfig(allocator: std.mem.Allocator, raw_text: []const u8, format: ConfigFormat, fail: *Failure) failure.Error!Config {
-    const parsed = try parseConfigText(allocator, raw_text, format, fail);
+pub fn parseConfig(allocator: std.mem.Allocator, raw_text: []const u8, format: ConfigFormat, stderr: *std.Io.Writer) !Config {
+    const parsed = try parseConfigText(allocator, raw_text, format, stderr);
 
     if (!value.isPlainObject(parsed)) {
-        return fail.set("what-changed config must be a {s} object, got {s}", .{
+        try stderr.print("what-changed config must be a {s} object, got {s}\n", .{
             format.name(), try value.describe(allocator, parsed),
         });
+        return error.Failed;
     }
 
-    const cache_dir = try readPathField(allocator, parsed, "cacheDir", DEFAULT_CACHE_DIR, fail);
-    const baseline_path = try readPathField(allocator, parsed, "baselinePath", DEFAULT_BASELINE_PATH, fail);
+    const cache_dir = try readPathField(allocator, parsed, "cacheDir", DEFAULT_CACHE_DIR, stderr);
+    const baseline_path = try readPathField(allocator, parsed, "baselinePath", DEFAULT_BASELINE_PATH, stderr);
 
-    const always = try readStringArrayField(allocator, parsed, "always", fail);
+    const always = try readStringArrayField(allocator, parsed, "always", stderr);
     for (always) |watched_path| {
-        try validateWatchedPath(watched_path, "always", fail);
+        try validateWatchedPath(watched_path, "always", stderr);
     }
 
-    const ignore = try readStringArrayField(allocator, parsed, "ignore", fail);
+    const ignore = try readStringArrayField(allocator, parsed, "ignore", stderr);
     for (ignore) |extension| {
-        try validateIgnoreExtension(extension, fail);
+        try validateIgnoreExtension(extension, stderr);
     }
 
     const raw_targets = value.get(parsed, "targets");
     const targets_array = switch (raw_targets orelse Value.null) {
         .array => |array| array,
-        else => return fail.set("what-changed config field \"targets\" must be a non-empty array, got {s}", .{
-            try value.describe(allocator, raw_targets),
-        }),
+        else => {
+            try stderr.print("what-changed config field \"targets\" must be a non-empty array, got {s}\n", .{
+                try value.describe(allocator, raw_targets),
+            });
+            return error.Failed;
+        },
     };
     if (targets_array.items.len == 0) {
-        return fail.set("what-changed config field \"targets\" must be a non-empty array, got {s}", .{
+        try stderr.print("what-changed config field \"targets\" must be a non-empty array, got {s}\n", .{
             try value.describe(allocator, raw_targets),
         });
+        return error.Failed;
     }
 
     //
@@ -181,7 +185,7 @@ pub fn parseConfig(allocator: std.mem.Allocator, raw_text: []const u8, format: C
     var seen_names: std.StringArrayHashMapUnmanaged(void) = .empty;
     var targets: std.ArrayList(TargetConfig) = .empty;
     for (targets_array.items) |raw_target| {
-        try targets.append(allocator, try parseTarget(allocator, raw_target, &seen_names, fail));
+        try targets.append(allocator, try parseTarget(allocator, raw_target, &seen_names, stderr));
     }
 
     return .{
@@ -196,15 +200,16 @@ pub fn parseConfig(allocator: std.mem.Allocator, raw_text: []const u8, format: C
 //
 // Reads a field that must be a non-empty string, or is absent and takes a default.
 //
-fn readPathField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, default: []const u8, fail: *Failure) failure.Error![]const u8 {
+fn readPathField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, default: []const u8, stderr: *std.Io.Writer) ![]const u8 {
     const raw = value.get(parsed, field) orelse return default;
     switch (raw) {
         .string => |text| if (text.len > 0) return text,
         else => {},
     }
-    return fail.set("what-changed config field \"{s}\" must be a non-empty string, got {s}", .{
+    try stderr.print("what-changed config field \"{s}\" must be a non-empty string, got {s}\n", .{
         field, try value.describe(allocator, raw),
     });
+    return error.Failed;
 }
 
 //
@@ -213,14 +218,17 @@ fn readPathField(allocator: std.mem.Allocator, parsed: Value, field: []const u8,
 // The entries are not checked here. What makes an entry valid differs between the fields, and each
 // caller says so itself with a message naming that field.
 //
-fn readStringArrayField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, fail: *Failure) failure.Error![][]const u8 {
+fn readStringArrayField(allocator: std.mem.Allocator, parsed: Value, field: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     const raw = value.get(parsed, field) orelse return &.{};
 
     const array = switch (raw) {
         .array => |array| array,
-        else => return fail.set("what-changed config field \"{s}\" must be an array, got {s}", .{
-            field, try value.describe(allocator, raw),
-        }),
+        else => {
+            try stderr.print("what-changed config field \"{s}\" must be an array, got {s}\n", .{
+                field, try value.describe(allocator, raw),
+            });
+            return error.Failed;
+        },
     };
 
     //
@@ -258,11 +266,12 @@ fn placeholderText(entry: []const u8) ?[]const u8 {
 //
 // Parses and validates one target, recording its name so a duplicate can be rejected.
 //
-pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: *std.StringArrayHashMapUnmanaged(void), fail: *Failure) failure.Error!TargetConfig {
+pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: *std.StringArrayHashMapUnmanaged(void), stderr: *std.Io.Writer) !TargetConfig {
     if (!value.isPlainObject(raw_target)) {
-        return fail.set("what-changed config target must be an object, got {s}", .{
+        try stderr.print("what-changed config target must be an object, got {s}\n", .{
             try value.describe(allocator, raw_target),
         });
+        return error.Failed;
     }
 
     const raw_name = value.get(raw_target, "name");
@@ -271,12 +280,14 @@ pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: 
         else => "",
     };
     if (name.len == 0) {
-        return fail.set("what-changed config target field \"name\" must be a non-empty string, got {s}", .{
+        try stderr.print("what-changed config target field \"name\" must be a non-empty string, got {s}\n", .{
             try value.describe(allocator, raw_name),
         });
+        return error.Failed;
     }
     if (seen_names.contains(name)) {
-        return fail.set("what-changed config has a duplicate target name \"{s}\"", .{name});
+        try stderr.print("what-changed config has a duplicate target name \"{s}\"\n", .{name});
+        return error.Failed;
     }
     try seen_names.put(allocator, name, {});
 
@@ -286,15 +297,16 @@ pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: 
         else => false,
     };
     if (!is_array) {
-        return fail.set("what-changed config target \"{s}\" field \"paths\" must be a non-empty array, got {s}", .{
+        try stderr.print("what-changed config target \"{s}\" field \"paths\" must be a non-empty array, got {s}\n", .{
             name, try value.describe(allocator, raw_paths),
         });
+        return error.Failed;
     }
 
-    const paths = try readStringArrayField(allocator, raw_target, "paths", fail);
+    const paths = try readStringArrayField(allocator, raw_target, "paths", stderr);
     const field_description = try std.fmt.allocPrint(allocator, "target \"{s}\" paths", .{name});
     for (paths) |watched_path| {
-        try validateWatchedPath(watched_path, field_description, fail);
+        try validateWatchedPath(watched_path, field_description, stderr);
     }
 
     //
@@ -304,18 +316,23 @@ pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: 
     if (value.get(raw_target, "platforms")) |raw_platforms| {
         switch (raw_platforms) {
             .array => {},
-            else => return fail.set("what-changed config target \"{s}\" field \"platforms\" must be an array, got {s}", .{
-                name, try value.describe(allocator, raw_platforms),
-            }),
+            else => {
+                try stderr.print("what-changed config target \"{s}\" field \"platforms\" must be an array, got {s}\n", .{
+                    name, try value.describe(allocator, raw_platforms),
+                });
+                return error.Failed;
+            },
         }
     }
-    const platforms = try readStringArrayField(allocator, raw_target, "platforms", fail);
+    const platforms = try readStringArrayField(allocator, raw_target, "platforms", stderr);
     for (platforms) |platform| {
         if (placeholderText(platform)) |written| {
-            return fail.set("what-changed config target \"{s}\" field \"platforms\" must hold non-empty strings, got {s}", .{ name, written });
+            try stderr.print("what-changed config target \"{s}\" field \"platforms\" must hold non-empty strings, got {s}\n", .{ name, written });
+            return error.Failed;
         }
         if (platform.len == 0) {
-            return fail.set("what-changed config target \"{s}\" field \"platforms\" must hold non-empty strings, got \"\"", .{name});
+            try stderr.print("what-changed config target \"{s}\" field \"platforms\" must hold non-empty strings, got \"\"\n", .{name});
+            return error.Failed;
         }
     }
 
@@ -330,21 +347,25 @@ pub fn parseTarget(allocator: std.mem.Allocator, raw_target: Value, seen_names: 
 // Rejects anything that is not a relative path inside the project. An absolute path or one that
 // climbs out with ".." would let the tool watch, and later report on, files outside the repository.
 //
-pub fn validateWatchedPath(watched_path: []const u8, field_description: []const u8, fail: *Failure) failure.Error!void {
+pub fn validateWatchedPath(watched_path: []const u8, field_description: []const u8, stderr: *std.Io.Writer) !void {
     if (placeholderText(watched_path)) |written| {
-        return fail.set("what-changed config field \"{s}\" must hold non-empty strings, got {s}", .{ field_description, written });
+        try stderr.print("what-changed config field \"{s}\" must hold non-empty strings, got {s}\n", .{ field_description, written });
+        return error.Failed;
     }
     if (watched_path.len == 0) {
-        return fail.set("what-changed config field \"{s}\" must hold non-empty strings, got \"\"", .{field_description});
+        try stderr.print("what-changed config field \"{s}\" must hold non-empty strings, got \"\"\n", .{field_description});
+        return error.Failed;
     }
     if (files.isAbsolutePath(watched_path)) {
-        return fail.set("what-changed config field \"{s}\" must hold relative paths, got \"{s}\"", .{ field_description, watched_path });
+        try stderr.print("what-changed config field \"{s}\" must hold relative paths, got \"{s}\"\n", .{ field_description, watched_path });
+        return error.Failed;
     }
 
     var segments = std.mem.splitScalar(u8, watched_path, '/');
     while (segments.next()) |segment| {
         if (std.mem.eql(u8, segment, "..")) {
-            return fail.set("what-changed config field \"{s}\" must not contain a \"..\" segment, got \"{s}\"", .{ field_description, watched_path });
+            try stderr.print("what-changed config field \"{s}\" must not contain a \"..\" segment, got \"{s}\"\n", .{ field_description, watched_path });
+            return error.Failed;
         }
     }
 }
@@ -354,48 +375,54 @@ pub fn validateWatchedPath(watched_path: []const u8, field_description: []const 
 // added silently, because "ts" could plausibly mean an extension or a directory and guessing wrong
 // would quietly stop a suite from running.
 //
-pub fn validateIgnoreExtension(extension: []const u8, fail: *Failure) failure.Error!void {
+pub fn validateIgnoreExtension(extension: []const u8, stderr: *std.Io.Writer) !void {
     if (placeholderText(extension)) |written| {
-        return fail.set("what-changed config field \"ignore\" must hold non-empty strings, got {s}", .{written});
+        try stderr.print("what-changed config field \"ignore\" must hold non-empty strings, got {s}\n", .{written});
+        return error.Failed;
     }
     if (extension.len == 0) {
-        return fail.set("what-changed config field \"ignore\" must hold non-empty strings, got \"\"", .{});
+        try stderr.print("what-changed config field \"ignore\" must hold non-empty strings, got \"\"\n", .{});
+        return error.Failed;
     }
     if (extension[0] != '.') {
-        return fail.set("what-changed config field \"ignore\" entries must start with a dot, got \"{s}\"", .{extension});
+        try stderr.print("what-changed config field \"ignore\" entries must start with a dot, got \"{s}\"\n", .{extension});
+        return error.Failed;
     }
     if (extension.len == 1) {
-        return fail.set("what-changed config field \"ignore\" entries must have something after the dot, got \"{s}\"", .{extension});
+        try stderr.print("what-changed config field \"ignore\" entries must have something after the dot, got \"{s}\"\n", .{extension});
+        return error.Failed;
     }
     if (std.mem.indexOfScalar(u8, extension, '/') != null) {
-        return fail.set("what-changed config field \"ignore\" holds extensions, not paths, got \"{s}\"", .{extension});
+        try stderr.print("what-changed config field \"ignore\" holds extensions, not paths, got \"{s}\"\n", .{extension});
+        return error.Failed;
     }
 }
 
 //
 // Reads a configuration from disk and parses it, naming the path when the file cannot be read.
 //
-pub fn loadConfig(io: std.Io, allocator: std.mem.Allocator, config_path: []const u8, fail: *Failure) failure.Error!Config {
-    const format = try formatForPath(allocator, config_path, fail);
+pub fn loadConfig(io: std.Io, allocator: std.mem.Allocator, config_path: []const u8, stderr: *std.Io.Writer) !Config {
+    const format = try formatForPath(allocator, config_path, stderr);
 
     const raw_text = files.readFile(io, allocator, config_path) catch |err| {
-        return fail.set("Failed to read the what-changed config at \"{s}\": {s}", .{
+        try stderr.print("Failed to read the what-changed config at \"{s}\": {s}\n", .{
             config_path, try files.describeOperation(allocator, err, "open", config_path),
         });
+        return error.Failed;
     };
 
-    return parseConfig(allocator, raw_text, format, fail);
+    return parseConfig(allocator, raw_text, format, stderr);
 }
 
 //
 // Resolves the config file to read: the one named on the command line, or the first known name
 // found in the working directory.
 //
-pub fn resolveConfigPath(io: std.Io, allocator: std.mem.Allocator, named_config: ?[]const u8, cwd: []const u8, fail: *Failure) failure.Error![]const u8 {
+pub fn resolveConfigPath(io: std.Io, allocator: std.mem.Allocator, named_config: ?[]const u8, cwd: []const u8, stderr: *std.Io.Writer) ![]const u8 {
     if (named_config) |named| {
         return files.resolvePath(allocator, cwd, named);
     }
-    return findConfig(io, allocator, cwd, fail);
+    return findConfig(io, allocator, cwd, stderr);
 }
 
 //
@@ -404,7 +431,7 @@ pub fn resolveConfigPath(io: std.Io, allocator: std.mem.Allocator, named_config:
 // Naming every name it looked for matters: "no config found" without the list leaves the user
 // guessing which spellings and formats are allowed.
 //
-pub fn findConfig(io: std.Io, allocator: std.mem.Allocator, root_dir: []const u8, fail: *Failure) failure.Error![]const u8 {
+pub fn findConfig(io: std.Io, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![]const u8 {
     for (DEFAULT_CONFIG_NAMES) |name| {
         const candidate = try std.fs.path.join(allocator, &.{ root_dir, name });
         if (files.fileExists(io, candidate)) {
@@ -412,9 +439,10 @@ pub fn findConfig(io: std.Io, allocator: std.mem.Allocator, root_dir: []const u8
         }
     }
 
-    return fail.set("No what-changed config found in \"{s}\". Looked for: {s}, {s}, {s}.", .{
+    try stderr.print("No what-changed config found in \"{s}\". Looked for: {s}, {s}, {s}.\n", .{
         root_dir, DEFAULT_CONFIG_NAMES[0], DEFAULT_CONFIG_NAMES[1], DEFAULT_CONFIG_NAMES[2],
     });
+    return error.Failed;
 }
 
 test {

@@ -3,7 +3,6 @@ const files = @import("files.zig");
 const value = @import("value.zig");
 const json = @import("json.zig");
 const file_hash = @import("file_hash.zig");
-const failure = @import("failure.zig");
 
 const FileHashCache = file_hash.FileHashCache;
 const Value = value.Value;
@@ -255,19 +254,26 @@ pub fn updateJsonFile(
     path: []const u8,
     context: anytype,
     comptime mutate: fn (@TypeOf(context), std.mem.Allocator, Value) std.mem.Allocator.Error!Value,
-    fail: *failure.Failure,
-) failure.Error!void {
+    stderr: *std.Io.Writer,
+) !void {
     files.makeParentDir(io, path) catch |err| {
-        return fail.set("Failed to create the directory for \"{s}\": {s}", .{ path, files.describeError(err) });
+        try stderr.print("Failed to create the directory for \"{s}\": {s}\n", .{ path, files.describeError(err) });
+        return error.Failed;
     };
 
     const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{path});
     takeUpdateLock(io, lock_path) catch |err| switch (err) {
-        error.LockTimeout => return fail.set(
-            "Gave up waiting for the update lock at \"{s}\" after {d}s. Delete it if no other run is going.",
-            .{ lock_path, (LOCK_ATTEMPTS * LOCK_RETRY_MS) / 1000 },
-        ),
-        else => return fail.set("Failed to take the update lock at \"{s}\": {s}", .{ lock_path, files.describeError(err) }),
+        error.LockTimeout => {
+            try stderr.print(
+                "Gave up waiting for the update lock at \"{s}\" after {d}s. Delete it if no other run is going.\n",
+                .{ lock_path, (LOCK_ATTEMPTS * LOCK_RETRY_MS) / 1000 },
+            );
+            return error.Failed;
+        },
+        else => {
+            try stderr.print("Failed to take the update lock at \"{s}\": {s}\n", .{ lock_path, files.describeError(err) });
+            return error.Failed;
+        },
     };
 
     //
@@ -275,19 +281,20 @@ pub fn updateJsonFile(
     // still gets to say it failed. Under a `defer` it could not: a `defer` runs after the last
     // statement that could report anything.
     //
-    const changed = changeJsonFile(io, allocator, path, context, mutate, fail);
+    const changed = changeJsonFile(io, allocator, path, context, mutate, stderr);
 
     releaseUpdateLock(io, lock_path) catch |err| {
         //
-        // A change that failed has already filled in `fail` with the reason, and that is what the
+        // A change that failed has already written its reason to `stderr`, and that is what the
         // caller asked about, so it wins over a stranded lock.
         //
         try changed;
 
-        return fail.set(
-            "Wrote \"{s}\", then failed to remove the update lock at \"{s}\": {s}. Delete it, or the next {d}s of runs wait for it.",
+        try stderr.print(
+            "Wrote \"{s}\", then failed to remove the update lock at \"{s}\": {s}. Delete it, or the next {d}s of runs wait for it.\n",
             .{ path, lock_path, files.describeError(err), LOCK_STALE_MS / 1000 },
         );
+        return error.Failed;
     };
 
     return changed;
@@ -305,8 +312,8 @@ fn changeJsonFile(
     path: []const u8,
     context: anytype,
     comptime mutate: fn (@TypeOf(context), std.mem.Allocator, Value) std.mem.Allocator.Error!Value,
-    fail: *failure.Failure,
-) failure.Error!void {
+    stderr: *std.Io.Writer,
+) !void {
     const source = try readJsonObject(io, allocator, path);
 
     //
@@ -317,14 +324,16 @@ fn changeJsonFile(
     // lost it, so writing over it is the way back.
     //
     if (source == .unreadable) {
-        return fail.set(
-            "Refused to write \"{s}\": the file is there and could not be read: {s}. Writing would overwrite what it holds. Fix its permissions, or delete it and capture again.",
+        try stderr.print(
+            "Refused to write \"{s}\": the file is there and could not be read: {s}. Writing would overwrite what it holds. Fix its permissions, or delete it and capture again.\n",
             .{ path, files.describeError(source.unreadable) },
         );
+        return error.Failed;
     }
 
     writeJsonFile(io, allocator, path, try mutate(context, allocator, source.contentOrNull())) catch |err| {
-        return fail.set("Failed to write \"{s}\": {s}", .{ path, files.describeError(err) });
+        try stderr.print("Failed to write \"{s}\": {s}\n", .{ path, files.describeError(err) });
+        return error.Failed;
     };
 }
 

@@ -8,7 +8,7 @@ test "writeStarterConfig writes a config when the project has none" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const step = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+    const step = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
     try testing.expectEqual(init.InitStep.created, step);
 
     const written = try scenario.temporary.read(testing.io, scenario.allocator(), init.STARTER_CONFIG_NAME);
@@ -22,7 +22,7 @@ test "writeStarterConfig leaves an existing config exactly as it was" {
     const original = "targets:\n  - name: tuned\n    paths:\n      - lib\n";
     try scenario.write(testing.io, "what-changed.yaml", original);
 
-    const step = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+    const step = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
     try testing.expectEqual(init.InitStep.already_present, step);
 
     //
@@ -43,7 +43,7 @@ test "writeStarterConfig counts every name the tool looks for as a config" {
 
         try scenario.write(testing.io, name, "targets:\n  - name: tuned\n    paths:\n      - lib\n");
 
-        const step = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+        const step = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
         try testing.expectEqual(init.InitStep.already_present, step);
         try testing.expect(!try scenario.temporary.has(testing.io, testing.allocator, "what-changed.yaml"));
     }
@@ -57,10 +57,10 @@ test "the config writeStarterConfig writes loads and holds the targets it names"
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    _ = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+    _ = try init.writeStarterConfig(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
 
     const config_path = try scenario.temporary.join(scenario.allocator(), init.STARTER_CONFIG_NAME);
-    const config = try wc.config.loadConfig(testing.io, scenario.allocator(), config_path, &scenario.fail);
+    const config = try wc.config.loadConfig(testing.io, scenario.allocator(), config_path, &scenario.errors.writer);
 
     try testing.expectEqual(@as(usize, 2), config.targets.len);
     try testing.expectEqualStrings("compile", config.targets[0].name);
@@ -71,7 +71,7 @@ test "addGitignoreEntry writes a .gitignore when there is none" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+    const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
     try testing.expectEqual(init.InitStep.created, step);
 
     try testing.expectEqualStrings(".what-changed/\n", try scenario.temporary.read(testing.io, scenario.allocator(), ".gitignore"));
@@ -83,7 +83,7 @@ test "addGitignoreEntry appends to a .gitignore that does not ignore it yet" {
 
     try scenario.write(testing.io, ".gitignore", "node_modules/\ndist/\n");
 
-    const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+    const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
     try testing.expectEqual(init.InitStep.created, step);
 
     try testing.expectEqualStrings(
@@ -102,7 +102,7 @@ test "addGitignoreEntry starts a new line when the file does not end in one" {
 
     try scenario.write(testing.io, ".gitignore", "dist/");
 
-    _ = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+    _ = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
 
     try testing.expectEqualStrings("dist/\n.what-changed/\n", try scenario.temporary.read(testing.io, scenario.allocator(), ".gitignore"));
 }
@@ -114,7 +114,7 @@ test "addGitignoreEntry leaves a file that already ignores it exactly as it was"
     const original = "node_modules/\n.what-changed/\ndist/\n";
     try scenario.write(testing.io, ".gitignore", original);
 
-    const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+    const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
     try testing.expectEqual(init.InitStep.already_present, step);
     try testing.expectEqualStrings(original, try scenario.temporary.read(testing.io, scenario.allocator(), ".gitignore"));
 }
@@ -130,10 +130,24 @@ test "addGitignoreEntry recognises the entry however it is written" {
 
         try scenario.write(testing.io, ".gitignore", contents);
 
-        const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.fail);
+        const step = try init.addGitignoreEntry(testing.io, scenario.allocator(), scenario.temporary.path, &scenario.errors.writer);
         try testing.expectEqual(init.InitStep.already_present, step);
         try testing.expectEqualStrings(contents, try scenario.temporary.read(testing.io, scenario.allocator(), ".gitignore"));
     }
+}
+
+test "addGitignoreEntry says which file it could not write" {
+    var scenario = try harness.Scenario.create(testing.io);
+    defer scenario.destroy(testing.io);
+
+    //
+    // A project directory that is not there: the read finds no .gitignore, so the entry is written,
+    // and that write is the one that fails.
+    //
+    const missing = try scenario.temporary.join(scenario.allocator(), "missing");
+    try testing.expectError(error.Failed, init.addGitignoreEntry(testing.io, scenario.allocator(), missing, &scenario.errors.writer));
+    try testing.expect(std.mem.startsWith(u8, scenario.errors.written(), "Failed to write \""));
+    try testing.expect(std.mem.endsWith(u8, scenario.errors.written(), "\n"));
 }
 
 test "initCommand writes both files and names them" {

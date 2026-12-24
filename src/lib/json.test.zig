@@ -1,8 +1,6 @@
 const std = @import("std");
 const value = @import("value.zig");
 const json = @import("json.zig");
-const failure = @import("failure.zig");
-const Failure = failure.Failure;
 const testing = std.testing;
 
 test "parse reads objects, arrays and scalars" {
@@ -104,9 +102,10 @@ test "parseOrFail names the format in the message" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, json.parseOrFail(allocator, "{ not json", "what-changed config", &fail));
-    try testing.expect(std.mem.startsWith(u8, fail.text(), "what-changed config is not valid JSON: "));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, json.parseOrFail(allocator, "{ not json", "what-changed config", &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "what-changed config is not valid JSON: "));
 }
 
 test "parseDetailed says what was wrong" {
@@ -125,8 +124,9 @@ test "parseOrFail returns the value when the text is good" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    var fail = Failure.init(allocator);
-    const parsed = try json.parseOrFail(allocator, "{\"ok\": true}", "what-changed config", &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const parsed = try json.parseOrFail(allocator, "{\"ok\": true}", "what-changed config", &errors.writer);
     try testing.expectEqual(true, value.get(parsed, "ok").?.bool);
-    try testing.expect(fail.message == null);
+    try testing.expect(errors.written().len == 0);
 }

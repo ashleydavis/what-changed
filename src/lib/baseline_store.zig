@@ -1,12 +1,10 @@
 const std = @import("std");
 const value = @import("value.zig");
 const files = @import("files.zig");
-const failure = @import("failure.zig");
 const cache_store = @import("cache_store.zig");
 const file_hashes_module = @import("file_hashes.zig");
 
 const Value = value.Value;
-const Failure = failure.Failure;
 
 //
 // A map of repository-relative path to content hash. Re-exported here because everything that
@@ -182,8 +180,8 @@ fn applyCapture(capture: Capture, allocator: std.mem.Allocator, current: Value) 
 // one indivisible step: two captures that both read the same baseline and then both write it back
 // would each keep only their own target, and whichever wrote second would discard the other's.
 //
-pub fn captureTargets(io: std.Io, allocator: std.mem.Allocator, baseline_path: []const u8, captured: *const TargetBaselines, recorded_files: FileHashes, fail: *Failure) failure.Error!void {
-    try cache_store.updateJsonFile(io, allocator, baseline_path, Capture{ .captured = captured, .files = recorded_files }, applyCapture, fail);
+pub fn captureTargets(io: std.Io, allocator: std.mem.Allocator, baseline_path: []const u8, captured: *const TargetBaselines, recorded_files: FileHashes, stderr: *std.Io.Writer) !void {
+    try cache_store.updateJsonFile(io, allocator, baseline_path, Capture{ .captured = captured, .files = recorded_files }, applyCapture, stderr);
 }
 
 //

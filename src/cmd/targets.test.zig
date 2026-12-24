@@ -55,7 +55,7 @@ test "targetsListCommand excludes a target that cannot run here" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try scenario.project(testing.io, 
+    try scenario.project(testing.io,
         \\targets:
         \\  - name: here-only
         \\    paths:

@@ -11,7 +11,6 @@ const summary_cmd = @import("cmd/summary.zig");
 const targets_cmd = @import("cmd/targets.zig");
 const version_cmd = @import("cmd/version.zig");
 
-const Failure = wc.failure.Failure;
 const Output = wc.output.Output;
 const Context = wc.run.Context;
 
@@ -90,25 +89,30 @@ pub fn main(init: std.process.Init) u8 {
     const allocator = init.arena.allocator();
 
     var stdout_file = std.Io.File.stdout().writer(init.io, &.{});
-    var out = Output{ .writer = &stdout_file.interface };
+    var stdout = Output{ .writer = &stdout_file.interface };
 
-    var fail = Failure.init(allocator);
+    //
+    // Unbuffered, so every message reaches the terminal as soon as it is written, even when the
+    // run ends on an error straight after.
+    //
+    var stderr_file = std.Io.File.stderr().writer(init.io, &.{});
 
-    const exit_code = run(init, allocator, &out, &fail) catch |err| blk: {
-        if (err == error.OutOfMemory and fail.message == null) {
-            _ = fail.set("what-changed ran out of memory.", .{}) catch {};
+    const exit_code = run(init, allocator, &stdout, &stderr_file.interface) catch |err| blk: {
+        //
+        // A refusal has printed its message already. Running out of memory is the one failure
+        // that has not, because nothing could be said at the point it happened.
+        //
+        if (err == error.OutOfMemory) {
+            stderr_file.interface.writeAll("what-changed ran out of memory.\n") catch {};
         }
-
-        var stderr_file = std.Io.File.stderr().writer(init.io, &.{});
-        break :blk reportFailure(&fail, &stderr_file.interface);
+        break :blk 1;
     };
 
     //
     // A write that failed is noticed rather than ignored: output that never arrived is a failed run,
     // however well the work behind it went.
     //
-    if (out.failed) {
-        var stderr_file = std.Io.File.stderr().writer(init.io, &.{});
+    if (stdout.failed) {
         stderr_file.interface.writeAll("what-changed could not write its output.\n") catch {};
         return 1;
     }
@@ -117,24 +121,12 @@ pub fn main(init: std.process.Init) u8 {
 }
 
 //
-// Prints a failure and gives the exit code to use.
-//
-// Takes the writer rather than reaching for stderr itself, so a test can read what it wrote instead
-// of the message landing in the middle of the test run's own output.
-// Public only so the tests in main.test.zig can reach it. Nothing else calls it.
-//
-//
-pub fn reportFailure(fail: *Failure, writer: *std.Io.Writer) u8 {
-    writer.print("{s}\n", .{fail.text()}) catch {};
-    return 1;
-}
-
-//
 // Builds the command line and runs whatever it asked for.
 //
-fn run(init: std.process.Init, allocator: std.mem.Allocator, out: *Output, fail: *Failure) wc.failure.Error!u8 {
+fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *Output, stderr: *std.Io.Writer) !u8 {
     const argv = init.minimal.args.toSlice(allocator) catch |err| {
-        return fail.set("Failed to read the command line: {s}", .{@errorName(err)});
+        try stderr.print("Failed to read the command line: {s}\n", .{@errorName(err)});
+        return error.Failed;
     };
 
     //
@@ -148,7 +140,8 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, out: *Output, fail:
     }
 
     const cwd = std.process.currentPathAlloc(init.io, allocator) catch |err| {
-        return fail.set("Failed to read the working directory: {s}", .{wc.files.describeError(err)});
+        try stderr.print("Failed to read the working directory: {s}\n", .{wc.files.describeError(err)});
+        return error.Failed;
     };
 
     const context = try allocator.create(Context);
@@ -167,8 +160,8 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, out: *Output, fail:
         .cwd = cwd,
         .list_files = wc.list_files.listRepoFiles,
         .platform = platformName(),
-        .out = out,
-        .fail = fail,
+        .stdout = stdout,
+        .stderr = stderr,
     };
 
     const program = buildProgram(context);
@@ -179,11 +172,11 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, out: *Output, fail:
     // not ask for and cannot see coming.
     //
     if (widened.items.len == 0) {
-        try commander.writeHelp(out.writer, program, allocator);
+        try commander.writeHelp(stdout.writer, program, allocator);
         return 0;
     }
 
-    var runner = commander.Program{ .out = out.writer };
+    var runner = commander.Program{ .out = stdout.writer };
     commander.parse(&runner, program, widened.items) catch |err| switch (err) {
         //
         // Help and the version printed successfully, which is not a failure.
@@ -196,7 +189,7 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, out: *Output, fail:
         //
         error.Refused => {
             if (runner.message) |message| {
-                _ = fail.set("{s}", .{message}) catch {};
+                try stderr.print("{s}\n", .{message});
             }
             return error.Failed;
         },

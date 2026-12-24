@@ -16,11 +16,6 @@
 //
 
 //
-// Carrying the message that goes with a failure, in place of an exception.
-//
-pub const failure = @import("failure.zig");
-
-//
 // The value used wherever the structure is not known at compile time.
 //
 pub const value = @import("value.zig");

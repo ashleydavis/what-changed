@@ -15,7 +15,7 @@ const ReportOptions = wc.run.ReportOptions;
 // Prints one affected target name per line, and nothing else, so a script can read the list without
 // picking it out of prose.
 //
-pub fn targetsCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn targetsCommand(context: *const Context, options: ReportOptions) !u8 {
     return wc.run.compareFileTree(context, .{ .options = options, .mode = .targets });
 }
 
@@ -26,7 +26,7 @@ pub fn targetsCommand(context: *const Context, options: ReportOptions) wc.failur
 // Taking it from here rather than keeping its own copy is what stops that path from asking for a
 // target the machine has no toolchain for.
 //
-pub fn targetsListCommand(context: *const Context, options: ReportOptions) wc.failure.Error!u8 {
+pub fn targetsListCommand(context: *const Context, options: ReportOptions) !u8 {
     return wc.run.listTargets(context, options);
 }
 

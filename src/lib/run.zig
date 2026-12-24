@@ -1,7 +1,6 @@
 const std = @import("std");
 const files = @import("files.zig");
 const value = @import("value.zig");
-const failure = @import("failure.zig");
 const config_module = @import("config.zig");
 const cache_store = @import("cache_store.zig");
 const baseline_store = @import("baseline_store.zig");
@@ -12,7 +11,6 @@ const file_hashes_module = @import("file_hashes.zig");
 const list_files = @import("list_files.zig");
 const output_module = @import("output.zig");
 
-const Failure = failure.Failure;
 const Value = value.Value;
 const Config = config_module.Config;
 const Baseline = baseline_store.Baseline;
@@ -105,7 +103,7 @@ pub const ReportResult = struct {
 //
 // The working directory, the file lister and the platform are arguments rather than reads of the
 // process, so the flow can be driven against a throwaway directory and a chosen file list without
-// touching the real process state or needing a git repository to point at. `out` is here for the
+// touching the real process state or needing a git repository to point at. `stdout` is here for the
 // same reason: a test reads what a report printed instead of capturing the process's output.
 //
 pub const Context = struct {
@@ -151,12 +149,12 @@ pub const Context = struct {
     //
     // Where the output goes.
     //
-    out: *Output,
+    stdout: *Output,
 
     //
     // Where the message goes when something fails.
     //
-    fail: *Failure,
+    stderr: *std.Io.Writer,
 };
 
 //
@@ -234,23 +232,24 @@ const HashedFileTree = struct {
 // optimisation: they say nothing about what changed, so recording them cannot make a later report
 // wrong however the run that computed them ends.
 //
-fn hashFileTree(context: *const Context, options: ReportOptions) failure.Error!HashedFileTree {
+fn hashFileTree(context: *const Context, options: ReportOptions) !HashedFileTree {
     const allocator = context.allocator;
 
-    const config_path = try config_module.resolveConfigPath(context.io, allocator, options.config, context.cwd, context.fail);
+    const config_path = try config_module.resolveConfigPath(context.io, allocator, options.config, context.cwd, context.stderr);
     const root_dir = files.dirName(config_path);
-    const config = try config_module.loadConfig(context.io, allocator, config_path, context.fail);
+    const config = try config_module.loadConfig(context.io, allocator, config_path, context.stderr);
 
     const cache_dir = try files.resolvePath(allocator, root_dir, config.cache_dir);
     var cache = try cache_store.loadCache(context.io, allocator, cache_dir);
 
-    const listed = try context.list_files(context.io, context.environ, allocator, root_dir, context.fail);
+    const listed = try context.list_files(context.io, context.environ, allocator, root_dir, context.stderr);
     const file_paths = try list_files.filterIgnoredFiles(allocator, listed, config.ignore);
     const hashed = try file_hash.hashFiles(context.io, allocator, root_dir, file_paths, &cache.file_hashes);
 
     var pruned = try cache_store.pruneFileHashes(allocator, &cache.file_hashes, file_paths);
     cache_store.saveFileHashes(context.io, allocator, cache_dir, &pruned) catch |err| {
-        return context.fail.set("Failed to write the file hash cache in \"{s}\": {s}", .{ cache_dir, files.describeError(err) });
+        try context.stderr.print("Failed to write the file hash cache in \"{s}\": {s}\n", .{ cache_dir, files.describeError(err) });
+        return error.Failed;
     };
 
     return .{
@@ -272,7 +271,7 @@ fn hashFileTree(context: *const Context, options: ReportOptions) failure.Error!H
 // the comparison happens once and only the rendering differs. Two views cannot disagree about what
 // changed because there is only ever one comparison for them to disagree about.
 //
-pub fn compareFileTree(context: *const Context, request: ReportRequest) failure.Error!u8 {
+pub fn compareFileTree(context: *const Context, request: ReportRequest) !u8 {
     const allocator = context.allocator;
 
     var tree = try hashFileTree(context, request.options);
@@ -285,7 +284,7 @@ pub fn compareFileTree(context: *const Context, request: ReportRequest) failure.
     const loaded = (try baseline_store.loadBaseline(context.io, allocator, baseline_path)).baseline;
     const baseline = try filterIgnoredBaseline(allocator, &loaded, tree.config.ignore);
 
-    const format = try output_module.parseOutputFormat(request.options.output, context.fail);
+    const format = try output_module.parseOutputFormat(request.options.output, context.stderr);
 
     //
     // An empty baseline is not a special case, it is the case where nothing has been seen before, so
@@ -306,7 +305,7 @@ pub fn compareFileTree(context: *const Context, request: ReportRequest) failure.
         }
     }
 
-    try renderReport(allocator, context.out, .{
+    try renderReport(allocator, context.stdout, .{
         .has_baseline = has_baseline,
         //
         // Every file that was listed, not every file that was hashed. A deleted or unreadable file
@@ -357,13 +356,13 @@ fn lessThanChangedFile(_: void, left: ChangedFile, right: ChangedFile) bool {
 //
 // Renders a result in the view and format that were asked for.
 //
-pub fn renderReport(allocator: std.mem.Allocator, out: *Output, result: ReportResult, mode: ReportMode, format: OutputFormat) std.mem.Allocator.Error!void {
+pub fn renderReport(allocator: std.mem.Allocator, stdout: *Output, result: ReportResult, mode: ReportMode, format: OutputFormat) std.mem.Allocator.Error!void {
     if (format != .text) {
-        return output_module.printStructured(allocator, out, try structuredReport(allocator, result, mode), format);
+        return output_module.printStructured(allocator, stdout, try structuredReport(allocator, result, mode), format);
     }
 
     if (mode == .targets) {
-        return reportTargetNames(out, result.target_names);
+        return reportTargetNames(stdout, result.target_names);
     }
 
     //
@@ -372,15 +371,15 @@ pub fn renderReport(allocator: std.mem.Allocator, out: *Output, result: ReportRe
     // why the list is the whole project.
     //
     if (!result.has_baseline) {
-        out.line("No baseline recorded yet, so every file counts as new. {d} file(s) in the working tree.", .{result.file_count});
-        out.blank();
+        stdout.line("No baseline recorded yet, so every file counts as new. {d} file(s) in the working tree.", .{result.file_count});
+        stdout.blank();
     }
 
     if (mode == .files) {
-        return reportChangedFiles(allocator, out, result.changes, result.file_count);
+        return reportChangedFiles(allocator, stdout, result.changes, result.file_count);
     }
 
-    return reportCategorizedChanges(allocator, out, result.categorized, result.changes, result.file_count);
+    return reportCategorizedChanges(allocator, stdout, result.categorized, result.changes, result.file_count);
 }
 
 //
@@ -439,12 +438,12 @@ pub fn structuredReport(allocator: std.mem.Allocator, result: ReportResult, mode
 // could this project run here", which is a question about the config rather than about the working
 // tree, so it needs neither a git repository nor a recorded baseline.
 //
-pub fn listTargets(context: *const Context, options: ReportOptions) failure.Error!u8 {
+pub fn listTargets(context: *const Context, options: ReportOptions) !u8 {
     const allocator = context.allocator;
 
-    const config_path = try config_module.resolveConfigPath(context.io, allocator, options.config, context.cwd, context.fail);
-    const config = try config_module.loadConfig(context.io, allocator, config_path, context.fail);
-    const format = try output_module.parseOutputFormat(options.output, context.fail);
+    const config_path = try config_module.resolveConfigPath(context.io, allocator, options.config, context.cwd, context.stderr);
+    const config = try config_module.loadConfig(context.io, allocator, config_path, context.stderr);
+    const format = try output_module.parseOutputFormat(options.output, context.stderr);
 
     var names: std.ArrayList([]const u8) = .empty;
     for (config.targets) |*target| {
@@ -461,18 +460,18 @@ pub fn listTargets(context: *const Context, options: ReportOptions) failure.Erro
 
         var object: value.Object = .empty;
         try object.put(allocator, "targets", .{ .array = rendered });
-        try output_module.printStructured(allocator, context.out, .{ .object = object }, format);
+        try output_module.printStructured(allocator, context.stdout, .{ .object = object }, format);
         return 0;
     }
 
-    reportTargetNames(context.out, names.items);
+    reportTargetNames(context.stdout, names.items);
     return 0;
 }
 
 //
 // Records the current tree as the baseline that later reports measure against.
 //
-pub fn runBaseline(context: *const Context, options: ReportOptions, target_names: []const []const u8) failure.Error!u8 {
+pub fn runBaseline(context: *const Context, options: ReportOptions, target_names: []const []const u8) !u8 {
     const allocator = context.allocator;
 
     var tree = try hashFileTree(context, options);
@@ -488,9 +487,10 @@ pub fn runBaseline(context: *const Context, options: ReportOptions, target_names
             if (std.mem.eql(u8, target.name, requested)) known = true;
         }
         if (!known) {
-            return context.fail.set("\"{s}\" is not a target in \"{s}\". Known targets: {s}", .{
+            try context.stderr.print("\"{s}\" is not a target in \"{s}\". Known targets: {s}\n", .{
                 requested, tree.config_path, try joinTargetNames(allocator, tree.config),
             });
+            return error.Failed;
         }
     }
 
@@ -512,14 +512,14 @@ pub fn runBaseline(context: *const Context, options: ReportOptions, target_names
     }
 
     const baseline_path = try files.resolvePath(allocator, tree.root_dir, tree.config.baseline_path);
-    try baseline_store.captureTargets(context.io, allocator, baseline_path, &captured, tree.file_hashes, context.fail);
+    try baseline_store.captureTargets(context.io, allocator, baseline_path, &captured, tree.file_hashes, context.stderr);
 
     var names: std.ArrayList([]const u8) = .empty;
     for (to_capture.items) |target| {
         try names.append(allocator, target.name);
     }
 
-    context.out.line("Captured the baseline for {d} target(s): {s}.", .{
+    context.stdout.line("Captured the baseline for {d} target(s): {s}.", .{
         to_capture.items.len, try std.mem.join(allocator, ", ", names.items),
     });
     return 0;
@@ -552,10 +552,10 @@ fn joinTargetNames(allocator: std.mem.Allocator, config: Config) std.mem.Allocat
 // Only ever a speed-up: what a later report says has changed is decided by the baseline, which this
 // does not touch.
 //
-pub fn runCacheCapture(context: *const Context, options: ReportOptions) failure.Error!u8 {
+pub fn runCacheCapture(context: *const Context, options: ReportOptions) !u8 {
     var tree = try hashFileTree(context, options);
 
-    context.out.line("Cache captured. {d} file hash(es) stored. The baseline is untouched.", .{tree.file_hashes.count()});
+    context.stdout.line("Cache captured. {d} file hash(es) stored. The baseline is untouched.", .{tree.file_hashes.count()});
     return 0;
 }
 
@@ -564,9 +564,9 @@ pub fn runCacheCapture(context: *const Context, options: ReportOptions) failure.
 // having to pick it out of prose. Nothing changed means no output at all, which reads as an empty
 // list rather than as a line a script would have to special-case.
 //
-pub fn reportTargetNames(out: *Output, names: []const []const u8) void {
+pub fn reportTargetNames(stdout: *Output, names: []const []const u8) void {
     for (names) |name| {
-        out.line("{s}", .{name});
+        stdout.line("{s}", .{name});
     }
 }
 
@@ -611,32 +611,32 @@ pub fn filterIgnoredFileHashes(allocator: std.mem.Allocator, recorded: *const Fi
 // Prints every file that differs from the baseline, with its hash. This is the flat view, for "what
 // have I actually touched", as opposed to the per-target view below.
 //
-pub fn reportChangedFiles(allocator: std.mem.Allocator, out: *Output, changes: []const ChangedFile, file_count: usize) std.mem.Allocator.Error!void {
+pub fn reportChangedFiles(allocator: std.mem.Allocator, stdout: *Output, changes: []const ChangedFile, file_count: usize) std.mem.Allocator.Error!void {
     if (changes.len == 0) {
-        out.line("No files have changed since the baseline. {d} file(s) checked.", .{file_count});
+        stdout.line("No files have changed since the baseline. {d} file(s) checked.", .{file_count});
         return;
     }
 
-    out.line("Changed since the baseline:", .{});
+    stdout.line("Changed since the baseline:", .{});
     for (try changed_files.formatChangedFiles(allocator, changes)) |line| {
-        out.line("{s}", .{line});
+        stdout.line("{s}", .{line});
     }
-    out.blank();
-    out.line("{d} changed, {d} file(s) checked.", .{ changes.len, file_count });
+    stdout.blank();
+    stdout.line("{d} changed, {d} file(s) checked.", .{ changes.len, file_count });
 }
 
 //
 // Prints each target with the changed files that fall under it, then any changed file that no target
 // watches. This is the main view: it answers "what changed, and what does it affect".
 //
-pub fn reportCategorizedChanges(allocator: std.mem.Allocator, out: *Output, categorized: CategorizedChanges, changes: []const ChangedFile, file_count: usize) std.mem.Allocator.Error!void {
+pub fn reportCategorizedChanges(allocator: std.mem.Allocator, stdout: *Output, categorized: CategorizedChanges, changes: []const ChangedFile, file_count: usize) std.mem.Allocator.Error!void {
     if (changes.len == 0) {
-        out.line("No files have changed since the baseline. {d} file(s) checked.", .{file_count});
+        stdout.line("No files have changed since the baseline. {d} file(s) checked.", .{file_count});
         return;
     }
 
-    out.line("Changed since the baseline:", .{});
-    out.blank();
+    stdout.line("Changed since the baseline:", .{});
+    stdout.blank();
 
     for (categorized.targets) |target| {
         //
@@ -645,29 +645,29 @@ pub fn reportCategorizedChanges(allocator: std.mem.Allocator, out: *Output, cate
         // they had misspelled the target's name.
         //
         if (!target.applies_here) {
-            out.line("  {s}: wrong-platform", .{target.name});
+            stdout.line("  {s}: wrong-platform", .{target.name});
             continue;
         }
         if (target.changed_files.len == 0) {
-            out.line("  {s}: unchanged", .{target.name});
+            stdout.line("  {s}: unchanged", .{target.name});
             continue;
         }
-        out.line("  {s}: {d} changed", .{ target.name, target.changed_files.len });
+        stdout.line("  {s}: {d} changed", .{ target.name, target.changed_files.len });
         for (try changed_files.formatChangedFiles(allocator, target.changed_files)) |line| {
-            out.line("  {s}", .{line});
+            stdout.line("  {s}", .{line});
         }
     }
 
     if (categorized.unwatched_files.len > 0) {
-        out.blank();
-        out.line("  Watched by no target: {d} changed", .{categorized.unwatched_files.len});
+        stdout.blank();
+        stdout.line("  Watched by no target: {d} changed", .{categorized.unwatched_files.len});
         for (try changed_files.formatChangedFiles(allocator, categorized.unwatched_files)) |line| {
-            out.line("  {s}", .{line});
+            stdout.line("  {s}", .{line});
         }
     }
 
-    out.blank();
-    out.line("{d} changed, {d} file(s) checked.", .{ changes.len, file_count });
+    stdout.blank();
+    stdout.line("{d} changed, {d} file(s) checked.", .{ changes.len, file_count });
 }
 
 test {

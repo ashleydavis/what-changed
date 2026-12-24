@@ -1,7 +1,6 @@
 const std = @import("std");
 const files = @import("files.zig");
 const value = @import("value.zig");
-const failure = @import("failure.zig");
 const cache_store = @import("cache_store.zig");
 const file_hash = @import("file_hash.zig");
 const FileHashCache = file_hash.FileHashCache;
@@ -301,8 +300,9 @@ test "updateJsonFile writes the result of the change" {
     var replacement: value.Object = .empty;
     try replacement.put(allocator, "written", value.boolean(true));
 
-    var fail = failure.Failure.init(allocator);
-    try cache_store.updateJsonFile(io, allocator, path, Value{ .object = replacement }, replaceWith, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try cache_store.updateJsonFile(io, allocator, path, Value{ .object = replacement }, replaceWith, &errors.writer);
 
     const read_back = (try cache_store.readJsonObject(io, allocator, path)).contentOrNull();
     try testing.expectEqual(true, value.get(read_back, "written").?.bool);
@@ -319,9 +319,10 @@ test "updateJsonFile hands the current contents to the change" {
     defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "data.json");
 
-    var fail = failure.Failure.init(allocator);
-    try cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "first"), addField, &fail);
-    try cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "second"), addField, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "first"), addField, &errors.writer);
+    try cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "second"), addField, &errors.writer);
 
     //
     // Both fields are there, which is the whole point: the second update read what the first wrote
@@ -343,8 +344,9 @@ test "updateJsonFile releases the lock when it is done" {
     defer temporary.destroy(io, testing.allocator);
     const path = try temporary.join(allocator, "data.json");
 
-    var fail = failure.Failure.init(allocator);
-    try cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "a"), addField, &fail);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "a"), addField, &errors.writer);
 
     try testing.expect(!files.fileExists(io, try std.fmt.allocPrint(allocator, "{s}.lock", .{path})));
 }
@@ -366,14 +368,15 @@ test "updateJsonFile refuses to write over a file it could not read" {
     const path = try temporary.join(allocator, "data.json");
     try files.makeDirPath(io, path);
 
-    var fail = failure.Failure.init(allocator);
-    try testing.expectError(error.Failed, cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "a"), addField, &fail));
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, cache_store.updateJsonFile(io, allocator, path, @as([]const u8, "a"), addField, &errors.writer));
 
     //
     // The whole point: an unreadable file holds data nobody can see, so a capture that treated it as
     // empty would write a baseline holding one target and lose every other target's record.
     //
-    const message = fail.message.?;
+    const message = errors.written();
     try testing.expect(std.mem.indexOf(u8, message, "Refused to write") != null);
     try testing.expect(std.mem.indexOf(u8, message, "would overwrite what it holds") != null);
     try testing.expect(try temporary.has(io, testing.allocator, "data.json"));

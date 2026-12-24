@@ -2,10 +2,8 @@ const std = @import("std");
 const value = @import("value.zig");
 const json = @import("json.zig");
 const yaml = @import("yaml.zig");
-const failure = @import("failure.zig");
 
 const Value = value.Value;
-const Failure = failure.Failure;
 
 //
 // How a command renders what it found.
@@ -41,7 +39,7 @@ pub const OUTPUT_FORMAT_NAMES = "text, json, yaml";
 // is not one of them. Rejected rather than silently defaulted: a typo that quietly gave text output
 // would be found only by whatever downstream parser then choked on it.
 //
-pub fn parseOutputFormat(given: ?[]const u8, fail: *Failure) failure.Error!OutputFormat {
+pub fn parseOutputFormat(given: ?[]const u8, stderr: *std.Io.Writer) !OutputFormat {
     const text = given orelse return DEFAULT_OUTPUT_FORMAT;
 
     for (OUTPUT_FORMATS) |format| {
@@ -50,7 +48,8 @@ pub fn parseOutputFormat(given: ?[]const u8, fail: *Failure) failure.Error!Outpu
         }
     }
 
-    return fail.set("Unknown --output format \"{s}\". Use one of: {s}.", .{ text, OUTPUT_FORMAT_NAMES });
+    try stderr.print("Unknown --output format \"{s}\". Use one of: {s}.\n", .{ text, OUTPUT_FORMAT_NAMES });
+    return error.Failed;
 }
 
 //
@@ -114,8 +113,8 @@ pub fn renderStructured(allocator: std.mem.Allocator, root: Value, format: Outpu
 //
 // Prints a value in whichever machine-readable format was asked for.
 //
-pub fn printStructured(allocator: std.mem.Allocator, out: *Output, root: Value, format: OutputFormat) std.mem.Allocator.Error!void {
-    out.line("{s}", .{try renderStructured(allocator, root, format)});
+pub fn printStructured(allocator: std.mem.Allocator, stdout: *Output, root: Value, format: OutputFormat) std.mem.Allocator.Error!void {
+    stdout.line("{s}", .{try renderStructured(allocator, root, format)});
 }
 
 test {

@@ -1,8 +1,6 @@
 const std = @import("std");
 const files = @import("files.zig");
 const list_files = @import("list_files.zig");
-const failure = @import("failure.zig");
-const Failure = failure.Failure;
 const testing = std.testing;
 
 test "isIgnoredFile matches on the extension" {
@@ -123,10 +121,11 @@ test "runGitLsFiles fails and names git when the directory is not a repository" 
     var environment = std.process.Environ.Map.init(allocator);
     defer environment.deinit();
 
-    var fail = Failure.init(allocator);
-    try testing.expectError(error.Failed, list_files.runGitLsFiles(io, &environment, allocator, temporary.path, &fail));
-    try testing.expect(std.mem.startsWith(u8, fail.text(), "git ls-files failed in \""));
-    try testing.expect(std.mem.indexOf(u8, fail.text(), temporary.path) != null);
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    try testing.expectError(error.Failed, list_files.runGitLsFiles(io, &environment, allocator, temporary.path, &errors.writer));
+    try testing.expect(std.mem.startsWith(u8, errors.written(), "git ls-files failed in \""));
+    try testing.expect(std.mem.indexOf(u8, errors.written(), temporary.path) != null);
 }
 
 test "listRepoFiles lists what git reports in a real repository" {
@@ -169,9 +168,10 @@ test "listRepoFiles lists what git reports in a real repository" {
     try temporary.write(io, testing.allocator, ".gitignore", "ignored/\n");
     try temporary.write(io, testing.allocator, "ignored/hidden.ts", "x");
 
-    var fail = Failure.init(allocator);
-    const listed = list_files.listRepoFiles(io, &environment, allocator, temporary.path, &fail) catch |err| {
-        std.debug.print("listRepoFiles failed: {s}\n", .{fail.text()});
+    var errors: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer errors.deinit();
+    const listed = list_files.listRepoFiles(io, &environment, allocator, temporary.path, &errors.writer) catch |err| {
+        std.debug.print("listRepoFiles failed: {s}\n", .{errors.written()});
         return err;
     };
 
