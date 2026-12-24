@@ -15,6 +15,10 @@ const TWO_TARGET_CONFIG =
 ;
 
 test "summaryCommand groups the changes under their targets" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
@@ -23,31 +27,39 @@ test "summaryCommand groups the changes under their targets" {
         .{ "documentation/g.txt", "docs" },
     });
 
-    try wc.run.runBaseline(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
+    try wc.run.runBaseline(allocator, testing.io, null, scenario.temporary.path, &scenario.file_lister, &scenario.captured.writer, &scenario.errors.writer, .{}, &.{});
     try scenario.write(testing.io, "src/a.ts", "edited");
     scenario.clear();
 
-    try summary.summaryCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{});
+    try summary.summaryCommand(allocator, testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{});
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "unit: 1 changed") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "documentation: unchanged") != null);
 }
 
 test "summaryCommand honours --output" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
     try scenario.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "one" }});
 
-    try summary.summaryCommand(scenario.allocator(), testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{ .output = "json" });
+    try summary.summaryCommand(allocator, testing.io, null, scenario.temporary.path, &scenario.file_lister, "linux", &scenario.captured.writer, &scenario.errors.writer, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"appliesHere\"") != null);
 }
 
 test "buildSummaryCommand declares the options and help the command line promises" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try summary.buildSummaryCommand(scenario.allocator());
-    defer command.destroy(scenario.allocator());
+    const command = try summary.buildSummaryCommand(allocator);
+    defer command.destroy(allocator);
 
     try testing.expectEqualStrings("summary", command.get_name());
     try testing.expect(command.find_option("--config") != null);
@@ -57,11 +69,15 @@ test "buildSummaryCommand declares the options and help the command line promise
 }
 
 test "the summary command takes its options through the parser" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try summary.buildSummaryCommand(scenario.allocator());
-    defer command.destroy(scenario.allocator());
+    const command = try summary.buildSummaryCommand(allocator);
+    defer command.destroy(allocator);
 
     //
     // The real action reads the process's working directory, so parsing through to it would report
@@ -70,7 +86,7 @@ test "the summary command takes its options through the parser" {
     //
     _ = command.action(harness.doNothing);
 
-    try harness.parseArguments(scenario, testing.io, command, &.{ "--config", "other.yaml" });
+    try harness.parseArguments(allocator, scenario, testing.io, command, &.{ "--config", "other.yaml" });
 
     try testing.expectEqualStrings("other.yaml", command.get_option_value("config").?.string);
     try testing.expectEqualStrings("text", command.get_option_value("output").?.string);

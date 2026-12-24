@@ -5,10 +5,14 @@ const testing = std.testing;
 const harness = @import("test/harness.zig");
 
 test "versionCommand names the tool and its version" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, null);
+    try version.versionCommand(allocator, &scenario.captured.writer, &scenario.errors.writer, null);
 
     //
     // Which version, not what it is: the release workflow rewrites the value, so asserting it would
@@ -19,10 +23,14 @@ test "versionCommand names the tool and its version" {
 }
 
 test "versionCommand says a working copy is not a release" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, null);
+    try version.versionCommand(allocator, &scenario.captured.writer, &scenario.errors.writer, null);
 
     //
     // True of a build from source, which is what this test runs as. A release build says which
@@ -36,10 +44,14 @@ test "versionCommand says a working copy is not a release" {
 }
 
 test "versionCommand renders every field as json" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, "json");
+    try version.versionCommand(allocator, &scenario.captured.writer, &scenario.errors.writer, "json");
 
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"version\"") != null);
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"commitHash\"") != null);
@@ -48,10 +60,14 @@ test "versionCommand renders every field as json" {
 }
 
 test "versionCommand renders yaml too" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, "yaml");
+    try version.versionCommand(allocator, &scenario.captured.writer, &scenario.errors.writer, "yaml");
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "version:") != null);
 
     //
@@ -62,19 +78,27 @@ test "versionCommand renders yaml too" {
 }
 
 test "versionCommand refuses an unknown format" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    try testing.expectError(error.Failed, version.versionCommand(scenario.allocator(), &scenario.captured.writer, &scenario.errors.writer, "xml"));
+    try testing.expectError(error.Failed, version.versionCommand(allocator, &scenario.captured.writer, &scenario.errors.writer, "xml"));
     try testing.expect(std.mem.indexOf(u8, scenario.errors.written(), "Unknown --output format") != null);
 }
 
 test "buildVersionCommand declares only --output" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try version.buildVersionCommand(scenario.allocator());
-    defer command.destroy(scenario.allocator());
+    const command = try version.buildVersionCommand(allocator);
+    defer command.destroy(allocator);
 
     try testing.expectEqualStrings("version", command.get_name());
     try testing.expect(command.find_option("--output") != null);
@@ -82,13 +106,17 @@ test "buildVersionCommand declares only --output" {
 }
 
 test "the version command runs through the parser" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try version.buildVersionCommand(scenario.allocator());
-    defer command.destroy(scenario.allocator());
+    const command = try version.buildVersionCommand(allocator);
+    defer command.destroy(allocator);
 
-    try harness.parseArguments(scenario, testing.io, command, &.{ "--output", "json" });
+    try harness.parseArguments(allocator, scenario, testing.io, command, &.{ "--output", "json" });
 
     try testing.expect(std.mem.indexOf(u8, scenario.printed(), "\"commitHash\"") != null);
 }

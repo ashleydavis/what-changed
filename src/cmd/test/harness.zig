@@ -43,16 +43,15 @@ pub fn doNothing(gpa: std.mem.Allocator, io: std.Io, command: *commander.Command
 // arguments with it, as `main` does. A stop for help, the version or a mistake on the command line
 // comes back as `error.CommanderError`.
 //
-pub fn parseArguments(scenario: *Scenario, io: std.Io, command: *commander.Command, arguments: []const [:0]const u8) !void {
+pub fn parseArguments(allocator: std.mem.Allocator, scenario: *Scenario, io: std.Io, command: *commander.Command, arguments: []const [:0]const u8) !void {
     main.configureCommands(command, .{ .out = &scenario.captured.writer, .err = &scenario.errors.writer });
-    _ = try command.parse(scenario.allocator(), io, arguments, .{ .from = .user });
+    _ = try command.parse(allocator, io, arguments, .{ .from = .user });
 }
 
 //
 // One test's project, output and failure, all torn down together.
 //
 pub const Scenario = struct {
-    arena: std.heap.ArenaAllocator,
     temporary: wc.files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
     errors: std.Io.Writer.Allocating,
@@ -68,14 +67,13 @@ pub const Scenario = struct {
     pub fn create(io: std.Io) !*Scenario {
         const scenario = try std.testing.allocator.create(Scenario);
         scenario.* = .{
-            .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
             .temporary = undefined,
             .captured = undefined,
             .errors = undefined,
             .file_lister = .{ .list = listFromScenario },
         };
         scenario.temporary = try wc.files.TemporaryDir.create(io, std.testing.allocator);
-        scenario.captured = std.Io.Writer.Allocating.init(scenario.arena.allocator());
+        scenario.captured = std.Io.Writer.Allocating.init(std.testing.allocator);
         scenario.errors = .init(std.testing.allocator);
         return scenario;
     }
@@ -85,16 +83,10 @@ pub const Scenario = struct {
     //
     pub fn destroy(self: *Scenario, io: std.Io) void {
         self.temporary.destroy(io, std.testing.allocator);
+        std.testing.allocator.free(self.file_lister.files);
+        self.captured.deinit();
         self.errors.deinit();
-        self.arena.deinit();
         std.testing.allocator.destroy(self);
-    }
-
-    //
-    // Where this scenario's memory comes from.
-    //
-    pub fn allocator(self: *Scenario) std.mem.Allocator {
-        return self.arena.allocator();
     }
 
     //
@@ -111,11 +103,14 @@ pub const Scenario = struct {
         try self.temporary.write(io, std.testing.allocator, "what-changed.yaml", config_text);
 
         var paths: std.ArrayList([]const u8) = .empty;
+        errdefer paths.deinit(std.testing.allocator);
         for (tree) |entry| {
             try self.temporary.write(io, std.testing.allocator, entry[0], entry[1]);
-            try paths.append(self.allocator(), entry[0]);
+            try paths.append(std.testing.allocator, entry[0]);
         }
-        self.file_lister.files = try paths.toOwnedSlice(self.allocator());
+        const listed = try paths.toOwnedSlice(std.testing.allocator);
+        std.testing.allocator.free(self.file_lister.files);
+        self.file_lister.files = listed;
     }
 
     //

@@ -13,6 +13,10 @@ test "a scenario gives each test its own empty project" {
 }
 
 test "project writes the config and the files, and the lister reports them" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
@@ -23,7 +27,7 @@ test "project writes the config and the files, and the lister reports them" {
 
     var errors: std.Io.Writer.Allocating = .init(testing.allocator);
     defer errors.deinit();
-    const listed = try harness.listFromScenario(&scenario.file_lister, testing.io, null, scenario.allocator(), scenario.temporary.path, &errors.writer);
+    const listed = try harness.listFromScenario(&scenario.file_lister, testing.io, null, allocator, scenario.temporary.path, &errors.writer);
     try testing.expectEqual(@as(usize, 2), listed.len);
     try testing.expectEqualStrings("src/a.ts", listed[0]);
 }
@@ -40,26 +44,34 @@ test "clear forgets what was printed" {
 }
 
 test "doNothing runs without printing anything" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try commander.Command.create(scenario.allocator(), "summary");
-    defer command.destroy(scenario.allocator());
-    try harness.doNothing(scenario.allocator(), testing.io, command);
+    const command = try commander.Command.create(allocator, "summary");
+    defer command.destroy(allocator);
+    try harness.doNothing(allocator, testing.io, command);
 
     try testing.expectEqualStrings("", scenario.printed());
     try testing.expectEqualStrings("", scenario.errors.written());
 }
 
 test "parseArguments parses the user's arguments with the scenario's writers" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const command = try commander.Command.create(scenario.allocator(), "summary");
-    defer command.destroy(scenario.allocator());
+    const command = try commander.Command.create(allocator, "summary");
+    defer command.destroy(allocator);
 
-    _ = command.option(scenario.allocator(), "--config <path>", "The config file.", .{});
+    _ = command.option(allocator, "--config <path>", "The config file.", .{});
 
-    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, command, &.{"--nosuchoption"}));
+    try testing.expectError(error.CommanderError, harness.parseArguments(allocator, scenario, testing.io, command, &.{"--nosuchoption"}));
     try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
 }

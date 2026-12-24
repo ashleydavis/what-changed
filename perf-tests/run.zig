@@ -254,6 +254,12 @@ pub fn printHeader(stdout: *std.Io.Writer) !void {
 // Runs every benchmark at every size and exits non-zero if any of them blew its budget.
 //
 pub fn main(init: std.process.Init) !u8 {
+    //
+    // One arena for the whole run, freed when the process ends. The human approved its use.
+    //
+    // The benchmarks call code that does not free everything it allocates, and the run exits as soon
+    // as they finish, so freeing it all at once is enough.
+    //
     const allocator = init.arena.allocator();
 
     var stdout_file = std.Io.File.stdout().writer(init.io, &.{});

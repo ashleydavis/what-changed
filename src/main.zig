@@ -102,11 +102,11 @@ pub fn configureCommands(command: *commander.Command, output: commander.OutputCo
 
 pub fn main(init: std.process.Init) u8 {
     //
-    // One arena for the whole run, freed on the way out.
+    // One arena for the whole run, freed when the process ends. The human approved its use.
     //
-    // Every allocation this tool makes is needed until the run ends and none of it is needed after,
-    // which is exactly the case an arena is for. It also means no function below has to think about
-    // freeing anything, and no failure path can leak.
+    // A run executes one command and exits, usually within a fraction of a second, so everything it
+    // allocates is needed until the end and freeing it all at once is enough. The cost is that the
+    // code below does not free everything it allocates, and the arena hides those leaks.
     //
     const allocator = init.arena.allocator();
 

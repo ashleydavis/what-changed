@@ -23,11 +23,15 @@ test "platformName uses the names a config is written against" {
 }
 
 test "buildProgram declares every command the tool has" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
     for ([_][]const u8{ "summary", "changes", "targets", "baseline", "cache", "version" }) |name| {
         try testing.expect(program.find_command(name) != null);
@@ -41,13 +45,17 @@ test "buildProgram declares every command the tool has" {
 }
 
 test "the program help names every command and the usage line a script looks for" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
-    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"--help"}));
+    try testing.expectError(error.CommanderError, harness.parseArguments(allocator, scenario, testing.io, program, &.{"--help"}));
     try testing.expectEqual(@as(u8, 0), program.exit_error.?.exit_code);
 
     const help = scenario.printed();
@@ -65,51 +73,67 @@ test "the program help names every command and the usage line a script looks for
 }
 
 test "the program's help option is --help, and -h is not one of its spellings" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
-    const help = try program.help_information(scenario.allocator(), .{});
+    const help = try program.help_information(allocator, .{});
     try testing.expect(std.mem.indexOf(u8, help, "  --help ") != null);
     try testing.expect(std.mem.indexOf(u8, help, "-h, --help") == null);
     try testing.expect(std.mem.indexOf(u8, help, "  -v, --version ") != null);
 
-    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"-h"}));
+    try testing.expectError(error.CommanderError, harness.parseArguments(allocator, scenario, testing.io, program, &.{"-h"}));
     try testing.expectEqualStrings("error: unknown option '-h'\n", scenario.errors.written());
 }
 
 test "-v prints the version" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
-    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"-v"}));
+    try testing.expectError(error.CommanderError, harness.parseArguments(allocator, scenario, testing.io, program, &.{"-v"}));
     try testing.expectEqual(@as(u8, 0), program.exit_error.?.exit_code);
     try testing.expectEqualStrings(wc.version.version ++ "\n", scenario.printed());
 }
 
 test "an unknown option is refused through the whole program" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
-    try testing.expectError(error.CommanderError, harness.parseArguments(scenario, testing.io, program, &.{"--nosuchoption"}));
+    try testing.expectError(error.CommanderError, harness.parseArguments(allocator, scenario, testing.io, program, &.{"--nosuchoption"}));
     try testing.expectEqual(@as(u8, 1), program.exit_error.?.exit_code);
     try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
 }
 
 test "--config reaches the subcommand it follows" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
     //
     // The real action reads the process's working directory, so parsing through to it would report
@@ -119,30 +143,38 @@ test "--config reaches the subcommand it follows" {
     const targets = program.find_command("targets").?;
     _ = targets.action(harness.doNothing);
 
-    try harness.parseArguments(scenario, testing.io, program, &.{ "targets", "--config", "other.yaml" });
+    try harness.parseArguments(allocator, scenario, testing.io, program, &.{ "targets", "--config", "other.yaml" });
     try testing.expectEqualStrings("other.yaml", targets.get_option_value("config").?.string);
 }
 
 test "an action's failure comes back from the parse with its own message" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
     //
     // `version`, because its action is the one that reads nothing from the process.
     //
-    try testing.expectError(error.Failed, harness.parseArguments(scenario, testing.io, program, &.{ "version", "--output", "xml" }));
+    try testing.expectError(error.Failed, harness.parseArguments(allocator, scenario, testing.io, program, &.{ "version", "--output", "xml" }));
     try testing.expect(std.mem.indexOf(u8, scenario.errors.written(), "Unknown --output format") != null);
 }
 
 test "configureCommands gives every command the writers and hands stops back from the parse" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    const program = try main.buildProgram(scenario.allocator());
-    defer program.destroy(scenario.allocator());
+    const program = try main.buildProgram(allocator);
+    defer program.destroy(allocator);
 
     main.configureCommands(program, .{ .out = &scenario.captured.writer, .err = &scenario.errors.writer });
 
@@ -153,6 +185,6 @@ test "configureCommands gives every command the writers and hands stops back fro
     //
     // Without the override a mistake on the command line would end the test process.
     //
-    try testing.expectError(error.CommanderError, program.parse(scenario.allocator(), testing.io, &.{ "baseline", "capture", "--nosuchoption" }, .{ .from = .user }));
+    try testing.expectError(error.CommanderError, program.parse(allocator, testing.io, &.{ "baseline", "capture", "--nosuchoption" }, .{ .from = .user }));
     try testing.expectEqualStrings("error: unknown option '--nosuchoption'\n", scenario.errors.written());
 }

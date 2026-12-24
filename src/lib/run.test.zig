@@ -41,7 +41,6 @@ fn failingLister(lister: *const FileLister, io: std.Io, environ: ?*const std.pro
 // collect what was printed.
 //
 const Harness = struct {
-    arena: std.heap.ArenaAllocator,
     temporary: files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
     errors: std.Io.Writer.Allocating,
@@ -59,27 +58,23 @@ const Harness = struct {
     fn create(io: std.Io) !*Harness {
         const harness = try testing.allocator.create(Harness);
         harness.* = .{
-            .arena = std.heap.ArenaAllocator.init(testing.allocator),
             .temporary = undefined,
             .captured = undefined,
             .errors = undefined,
             .file_lister = .{ .list = fakeLister },
         };
         harness.temporary = try files.TemporaryDir.create(io, std.testing.allocator);
-        harness.captured = std.Io.Writer.Allocating.init(harness.arena.allocator());
+        harness.captured = std.Io.Writer.Allocating.init(std.testing.allocator);
         harness.errors = .init(testing.allocator);
         return harness;
     }
 
     fn destroy(self: *Harness, io: std.Io) void {
         self.temporary.destroy(io, std.testing.allocator);
+        std.testing.allocator.free(self.file_lister.files);
+        self.captured.deinit();
         self.errors.deinit();
-        self.arena.deinit();
         testing.allocator.destroy(self);
-    }
-
-    fn allocator(self: *Harness) std.mem.Allocator {
-        return self.arena.allocator();
     }
 
     //
@@ -89,11 +84,14 @@ const Harness = struct {
         try self.temporary.write(io, std.testing.allocator, "what-changed.yaml", config_text);
 
         var paths: std.ArrayList([]const u8) = .empty;
+        errdefer paths.deinit(std.testing.allocator);
         for (tree) |entry| {
             try self.temporary.write(io, std.testing.allocator, entry[0], entry[1]);
-            try paths.append(self.allocator(), entry[0]);
+            try paths.append(std.testing.allocator, entry[0]);
         }
-        self.file_lister.files = try paths.toOwnedSlice(self.allocator());
+        const listed = try paths.toOwnedSlice(std.testing.allocator);
+        std.testing.allocator.free(self.file_lister.files);
+        self.file_lister.files = listed;
     }
 
     //
@@ -129,6 +127,10 @@ const TWO_TARGET_CONFIG =
 ;
 
 test "report with no baseline says so and still lists every file" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -137,7 +139,7 @@ test "report with no baseline says so and still lists every file" {
         .{ "documentation/guide.txt", "original docs" },
     });
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
 
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "No baseline recorded yet, so every file counts as new.") != null);
     //
@@ -149,19 +151,27 @@ test "report with no baseline says so and still lists every file" {
 }
 
 test "report says nothing changed straight after a capture" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "original" }});
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     harness.clear();
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "No files have changed since the baseline.") != null);
 }
 
 test "report puts an edit under the target that watches it and not the other" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -170,17 +180,21 @@ test "report puts an edit under the target that watches it and not the other" {
         .{ "documentation/guide.txt", "docs" },
     });
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
     harness.clear();
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "unit: 1 changed") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "documentation: unchanged") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "src/a.ts") != null);
 }
 
 test "report never mentions a file with an ignored extension" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -189,16 +203,20 @@ test "report never mentions a file with an ignored extension" {
         .{ "src/notes.md", "notes" },
     });
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/notes.md", "edited notes");
     harness.clear();
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "notes.md") == null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "No files have changed") != null);
 }
 
 test "report calls out a changed file no target watches" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -207,28 +225,36 @@ test "report calls out a changed file no target watches" {
         .{ "stray/thing.ts", "stray" },
     });
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "Watched by no target") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "stray/thing.ts") != null);
 }
 
 test "report in files mode lists the changes flat, without grouping them" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
     harness.clear();
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .files });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .files });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "Changed since the baseline:") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "src/a.ts") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "unit:") == null);
 }
 
 test "report in targets mode prints one affected name per line and nothing else" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -237,77 +263,97 @@ test "report in targets mode prints one affected name per line and nothing else"
         .{ "documentation/guide.txt", "docs" },
     });
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
     harness.clear();
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
     try testing.expectEqualStrings("unit\n", harness.printed());
 }
 
 test "report in targets mode prints nothing when nothing changed" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     harness.clear();
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
     try testing.expectEqualStrings("", harness.printed());
 }
 
 test "reporting is not destructive: a second look reports the same change" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
-    const first = try harness.allocator().dupe(u8, harness.printed());
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    const first = try allocator.dupe(u8, harness.printed());
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
     try testing.expectEqualStrings(first, harness.printed());
 }
 
 test "report renders json and yaml from the same comparison" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "json" }, .mode = .files });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "json" }, .mode = .files });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "\"changed\"") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "\"kind\": \"modified\"") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "Changed since the baseline:") == null);
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "yaml" }, .mode = .files });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "yaml" }, .mode = .files });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "changed:") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "kind: modified") != null);
 }
 
 test "report refuses an unknown output format" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try testing.expectError(error.Failed, run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "xml" }, .mode = .files }));
+    try testing.expectError(error.Failed, run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "xml" }, .mode = .files }));
     try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "Unknown --output format") != null);
 }
 
 test "report says wrong-platform rather than unchanged, and json records it" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -326,11 +372,11 @@ test "report says wrong-platform rather than unchanged, and json records it" {
         \\      - darwin
     , &.{.{ "src/a.ts", "source" }});
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "edited");
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "elsewhere-only: wrong-platform") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "elsewhere-only: unchanged") == null);
     //
@@ -340,48 +386,64 @@ test "report says wrong-platform rather than unchanged, and json records it" {
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "Watched by no target") == null);
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "here-only") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "elsewhere-only") == null);
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "json" }, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .output = "json" }, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "\"appliesHere\": false") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "\"appliesHere\": true") != null);
 }
 
 test "report reads the config named on the command line" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
     try harness.temporary.write(testing.io, testing.allocator, "other.yaml", "targets:\n  - name: other\n    paths:\n      - src\n");
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .config = "other.yaml" }, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .config = "other.yaml" }, .mode = .targets });
     try testing.expectEqualStrings("other\n", harness.printed());
 }
 
 test "report fails and names the config that is not there" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try testing.expectError(error.Failed, run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .config = "definitely-not-here.yaml" }, .mode = .summary }));
+    try testing.expectError(error.Failed, run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{ .config = "definitely-not-here.yaml" }, .mode = .summary }));
     try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "definitely-not-here.yaml") != null);
 }
 
 test "report passes on the file lister's failure" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{});
 
-    try testing.expectError(error.Failed, run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &.{ .list = failingLister }, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary }));
+    try testing.expectError(error.Failed, run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &.{ .list = failingLister }, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary }));
     try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "git ls-files failed") != null);
 }
 
 test "report says so when the file hash cache cannot be written" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -390,28 +452,36 @@ test "report says so when the file hash cache cannot be written" {
     //
     try harness.project(testing.io, "cacheDir: blocker\ntargets:\n  - name: unit\n    paths: [src]\n", &.{ .{ "src/a.ts", "source" }, .{ "blocker", "not a directory" } });
 
-    try testing.expectError(error.Failed, run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary }));
+    try testing.expectError(error.Failed, run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary }));
     try testing.expect(std.mem.startsWith(u8, harness.errors.written(), "Failed to write the file hash cache in \""));
 }
 
 test "report does not read a file twice when the cache is warm" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
 
     //
     // The cache is written by every run, so the second one finds an entry whose mtime and size still
     // match and answers from it.
     //
-    var cache = try cache_store.loadCache(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/cache"));
+    var cache = try cache_store.loadCache(testing.io, allocator, try harness.temporary.join(allocator, ".what-changed/cache"));
     try testing.expectEqual(@as(usize, 1), cache.file_hashes.count());
     try testing.expectEqual(@as(u64, 6), cache.file_hashes.get("src/a.ts").?.size);
 }
 
 test "runBaseline captures every target when none is named" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -420,14 +490,18 @@ test "runBaseline captures every target when none is named" {
         .{ "documentation/guide.txt", "docs" },
     });
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try testing.expectEqualStrings("Captured the baseline for 2 target(s): unit, documentation.\n", harness.printed());
 
-    var baseline = (try baseline_store.loadBaseline(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
+    var baseline = (try baseline_store.loadBaseline(testing.io, allocator, try harness.temporary.join(allocator, ".what-changed/baseline.json"))).baseline;
     try testing.expectEqual(@as(usize, 2), baseline.targets.count());
 }
 
 test "runBaseline captures only the named target and leaves the others affected" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -436,12 +510,12 @@ test "runBaseline captures only the named target and leaves the others affected"
         .{ "documentation/guide.txt", "docs" },
     });
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     try harness.temporary.write(testing.io, testing.allocator, "src/a.ts", "changed for both");
     try harness.temporary.write(testing.io, testing.allocator, "documentation/guide.txt", "changed for both");
 
     harness.clear();
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{"unit"});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{"unit"});
     try testing.expectEqualStrings("Captured the baseline for 1 target(s): unit.\n", harness.printed());
 
     //
@@ -449,38 +523,50 @@ test "runBaseline captures only the named target and leaves the others affected"
     // not mark "documentation" as up to date, because that suite never ran.
     //
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
     try testing.expectEqualStrings("documentation\n", harness.printed());
 }
 
 test "runBaseline refuses an unknown target name and names the known ones" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try testing.expectError(error.Failed, run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{"nosuchtarget"}));
+    try testing.expectError(error.Failed, run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{"nosuchtarget"}));
     try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "\"nosuchtarget\" is not a target in") != null);
     try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "Known targets: unit, documentation") != null);
 }
 
 test "runBaseline records nothing at all when one of the names is unknown" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try testing.expectError(error.Failed, run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{ "unit", "nosuchtarget" }));
+    try testing.expectError(error.Failed, run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{ "unit", "nosuchtarget" }));
 
     //
     // Refused as a whole rather than partly applied. A capture that recorded "unit" and then failed
     // would leave the caller believing nothing had been recorded when something had.
     //
-    var baseline = (try baseline_store.loadBaseline(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
+    var baseline = (try baseline_store.loadBaseline(testing.io, allocator, try harness.temporary.join(allocator, ".what-changed/baseline.json"))).baseline;
     try testing.expectEqual(@as(usize, 0), baseline.targets.count());
 }
 
 test "runBaseline records only what each target watches" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -490,9 +576,9 @@ test "runBaseline records only what each target watches" {
         .{ "stray/x.ts", "stray" },
     });
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
 
-    var baseline = (try baseline_store.loadBaseline(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/baseline.json"))).baseline;
+    var baseline = (try baseline_store.loadBaseline(testing.io, allocator, try harness.temporary.join(allocator, ".what-changed/baseline.json"))).baseline;
     try testing.expectEqual(@as(usize, 1), baseline.targets.get("unit").?.count());
     try testing.expect(baseline.targets.get("unit").?.get("stray/x.ts") == null);
 
@@ -503,15 +589,19 @@ test "runBaseline records only what each target watches" {
 }
 
 test "runCacheCapture stores the hashes and touches no baseline" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{ .{ "src/a.ts", "source" }, .{ "documentation/guide.txt", "docs" } });
 
-    try run.runCacheCapture(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{});
+    try run.runCacheCapture(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{});
     try testing.expectEqualStrings("Cache captured. 2 file hash(es) stored. The baseline is untouched.\n", harness.printed());
 
-    var cache = try cache_store.loadCache(testing.io, harness.allocator(), try harness.temporary.join(harness.allocator(), ".what-changed/cache"));
+    var cache = try cache_store.loadCache(testing.io, allocator, try harness.temporary.join(allocator, ".what-changed/cache"));
     try testing.expectEqual(@as(usize, 2), cache.file_hashes.count());
 
     //
@@ -519,11 +609,15 @@ test "runCacheCapture stores the hashes and touches no baseline" {
     // baseline.
     //
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "No baseline recorded yet") != null);
 }
 
 test "listTargets names every runnable target whatever has changed" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -544,32 +638,40 @@ test "listTargets names every runnable target whatever has changed" {
         \\      - darwin
     , &.{.{ "src/a.ts", "source" }});
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
     harness.clear();
 
     //
     // Nothing has changed, so "targets" names none, but "targets list" names them all the same.
     //
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .targets });
     try testing.expectEqualStrings("", harness.printed());
 
     harness.clear();
-    try run.listTargets(harness.allocator(), testing.io, harness.temporary.path, "linux", &harness.captured.writer, &harness.errors.writer, .{});
+    try run.listTargets(allocator, testing.io, harness.temporary.path, "linux", &harness.captured.writer, &harness.errors.writer, .{});
     try testing.expectEqualStrings("unit\nhere-only\n", harness.printed());
 }
 
 test "listTargets renders json when asked" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{.{ "src/a.ts", "source" }});
 
-    try run.listTargets(harness.allocator(), testing.io, harness.temporary.path, "linux", &harness.captured.writer, &harness.errors.writer, .{ .output = "json" });
+    try run.listTargets(allocator, testing.io, harness.temporary.path, "linux", &harness.captured.writer, &harness.errors.writer, .{ .output = "json" });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "\"targets\"") != null);
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "\"unit\"") != null);
 }
 
 test "listTargets needs neither a baseline nor a file listing" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -579,7 +681,7 @@ test "listTargets needs neither a baseline nor a file listing" {
     // It is given no file lister. "What could run here" is a question about the config, so it works
     // outside a git repository.
     //
-    try run.listTargets(harness.allocator(), testing.io, harness.temporary.path, "linux", &harness.captured.writer, &harness.errors.writer, .{});
+    try run.listTargets(allocator, testing.io, harness.temporary.path, "linux", &harness.captured.writer, &harness.errors.writer, .{});
     try testing.expectEqualStrings("unit\ndocumentation\n", harness.printed());
 }
 
@@ -716,6 +818,10 @@ test "filterIgnoredFileHashes keeps only what is not ignored" {
 }
 
 test "adding an ignored extension does not read as a pile of deletions" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
     var harness = try Harness.create(testing.io);
     defer harness.destroy(testing.io);
 
@@ -730,7 +836,7 @@ test "adding an ignored extension does not read as a pile of deletions" {
         \\      - src
     , &.{ .{ "src/a.ts", "source" }, .{ "src/notes.md", "notes" } });
 
-    try run.runBaseline(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
+    try run.runBaseline(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, &harness.captured.writer, &harness.errors.writer, .{}, &.{});
 
     try harness.temporary.write(testing.io, testing.allocator, "what-changed.yaml",
         \\ignore:
@@ -743,7 +849,7 @@ test "adding an ignored extension does not read as a pile of deletions" {
     );
 
     harness.clear();
-    try run.compareFileTree(harness.allocator(), testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
+    try run.compareFileTree(allocator, testing.io, null, harness.temporary.path, &harness.file_lister, "linux", &harness.captured.writer, &harness.errors.writer, .{ .options = .{}, .mode = .summary });
     try testing.expect(std.mem.indexOf(u8, harness.printed(), "No files have changed") != null);
 }
 
