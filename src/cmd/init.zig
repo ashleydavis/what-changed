@@ -189,14 +189,14 @@ fn writeGitignore(io: std.Io, allocator: std.mem.Allocator, gitignore_path: []co
 pub fn initCommand(context: *const Context) !u8 {
     const config_step = try writeStarterConfig(context.io, context.allocator, context.cwd, context.stderr);
     switch (config_step) {
-        .created => context.stdout.line("Wrote {s}.", .{STARTER_CONFIG_NAME}),
-        .already_present => context.stdout.line("This project already has a what-changed config, so none was written.", .{}),
+        .created => try context.stdout.print("Wrote {s}.\n", .{STARTER_CONFIG_NAME}),
+        .already_present => try context.stdout.print("This project already has a what-changed config, so none was written.\n", .{}),
     }
 
     const gitignore_step = try addGitignoreEntry(context.io, context.allocator, context.cwd, context.stderr);
     switch (gitignore_step) {
-        .created => context.stdout.line("Added {s} to {s}.", .{ GITIGNORE_ENTRY, GITIGNORE_NAME }),
-        .already_present => context.stdout.line("{s} already ignores {s}, so it was left alone.", .{ GITIGNORE_NAME, GITIGNORE_ENTRY }),
+        .created => try context.stdout.print("Added {s} to {s}.\n", .{ GITIGNORE_ENTRY, GITIGNORE_NAME }),
+        .already_present => try context.stdout.print("{s} already ignores {s}, so it was left alone.\n", .{ GITIGNORE_NAME, GITIGNORE_ENTRY }),
     }
 
     //
@@ -204,7 +204,7 @@ pub fn initCommand(context: *const Context) !u8 {
     // config. A project that already had one has targets of its own and nothing to edit.
     //
     if (config_step == .created) {
-        context.stdout.line("Edit the targets in {s}, then run: what-changed summary", .{STARTER_CONFIG_NAME});
+        try context.stdout.print("Edit the targets in {s}, then run: what-changed summary\n", .{STARTER_CONFIG_NAME});
     }
 
     return 0;

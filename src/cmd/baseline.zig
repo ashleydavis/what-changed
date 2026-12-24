@@ -42,7 +42,7 @@ pub fn baselineResetCommand(context: *const Context, options: ReportOptions) !u8
         return error.Failed;
     };
 
-    context.stdout.line("Baseline reset. The next report will treat every file as new.", .{});
+    try context.stdout.print("Baseline reset. The next report will treat every file as new.\n", .{});
     return 0;
 }
 
@@ -77,7 +77,7 @@ pub fn baselineShowCommand(context: *const Context, options: ReportOptions) !u8 
         return 0;
     }
 
-    context.stdout.line("Baseline file: {s}", .{baseline_path});
+    try context.stdout.print("Baseline file: {s}\n", .{baseline_path});
 
     //
     // Said before anything about targets, because it explains why there are none to report. Without
@@ -85,12 +85,12 @@ pub fn baselineShowCommand(context: *const Context, options: ReportOptions) !u8 
     // written, which is the one thing this command exists to tell apart.
     //
     if (describeUnusable(loaded.source)) |problem| {
-        context.stdout.line("{s} Everything counts as changed until it is fixed or reset.", .{problem});
+        try context.stdout.print("{s} Everything counts as changed until it is fixed or reset.\n", .{problem});
         return 0;
     }
 
     if (target_names.len == 0) {
-        context.stdout.line("No target has been captured yet, so everything counts as changed.", .{});
+        try context.stdout.print("No target has been captured yet, so everything counts as changed.\n", .{});
         return 0;
     }
 
@@ -98,9 +98,9 @@ pub fn baselineShowCommand(context: *const Context, options: ReportOptions) !u8 
     // One line per target rather than one per file. The file lists are per target and overlap
     // heavily, so printing them all would be thousands of lines saying the same thing repeatedly.
     //
-    context.stdout.line("{d} target(s) captured:", .{target_names.len});
+    try context.stdout.print("{d} target(s) captured:\n", .{target_names.len});
     for (target_names) |name| {
-        context.stdout.line("  {s}: {d} file(s)", .{ name, baseline.targets.get(name).?.count() });
+        try context.stdout.print("  {s}: {d} file(s)\n", .{ name, baseline.targets.get(name).?.count() });
     }
     return 0;
 }

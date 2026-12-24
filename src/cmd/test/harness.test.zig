@@ -22,7 +22,7 @@ test "project writes the config and the files, and the lister reports them" {
 
     var errors: std.Io.Writer.Allocating = .init(testing.allocator);
     defer errors.deinit();
-    const listed = try harness.listFromScenario(testing.io, &scenario.environ, scenario.allocator(), scenario.temporary.path, &errors.writer);
+    const listed = try harness.listFromScenario(&scenario.file_lister, testing.io, &scenario.environ, scenario.allocator(), scenario.temporary.path, &errors.writer);
     try testing.expectEqual(@as(usize, 2), listed.len);
     try testing.expectEqualStrings("src/a.ts", listed[0]);
 }
@@ -31,7 +31,7 @@ test "clear forgets what was printed" {
     var scenario = try harness.Scenario.create(testing.io);
     defer scenario.destroy(testing.io);
 
-    scenario.stdout.line("something", .{});
+    try scenario.captured.writer.print("something\n", .{});
     try testing.expectEqualStrings("something\n", scenario.printed());
 
     scenario.clear();

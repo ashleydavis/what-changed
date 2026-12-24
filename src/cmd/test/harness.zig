@@ -2,7 +2,6 @@ const std = @import("std");
 const wc = @import("what-changed");
 
 const Context = wc.run.Context;
-const Output = wc.output.Output;
 
 //
 // What the command tests are driven with: a throwaway project on disk, a file list the test chose,
@@ -14,20 +13,11 @@ const Output = wc.output.Output;
 //
 
 //
-// The list the fake lister answers with.
-//
-// A module-level value because a Zig function pointer carries no captured state, so the fake lister
-// has nowhere else to keep what it was told to answer with. A scenario sets it as it writes the
-// files.
-//
-var file_list: []const []const u8 = &.{};
-
-//
-// Answers with whatever the scenario last wrote, in place of asking git.
+// Answers with the files the scenario last wrote, in place of asking git.
 // Public only so the tests in harness.test.zig can reach it. Nothing else calls it.
 //
 //
-pub fn listFromScenario(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+pub fn listFromScenario(lister: *const wc.list_files.FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     _ = io;
     _ = environ;
     _ = root_dir;
@@ -35,7 +25,7 @@ pub fn listFromScenario(io: std.Io, environ: *const std.process.Environ.Map, all
     // match to be assigned to the same function pointer. Nothing here can fail, so nothing records
     // a reason.
     _ = stderr;
-    return allocator.dupe([]const u8, file_list);
+    return allocator.dupe([]const u8, lister.files);
 }
 
 //
@@ -45,8 +35,13 @@ pub const Scenario = struct {
     arena: std.heap.ArenaAllocator,
     temporary: wc.files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
-    stdout: Output,
     errors: std.Io.Writer.Allocating,
+
+    //
+    // Answers with the files `project` wrote. The context points at it, so a project written after
+    // the context was made is still what the command sees.
+    //
+    file_lister: wc.list_files.FileLister,
 
     //
     // Empty, because the scenario's lister never spawns anything. Held here so the context can point
@@ -63,16 +58,14 @@ pub const Scenario = struct {
             .arena = std.heap.ArenaAllocator.init(std.testing.allocator),
             .temporary = undefined,
             .captured = undefined,
-            .stdout = undefined,
             .errors = undefined,
+            .file_lister = .{ .list = listFromScenario },
             .environ = undefined,
         };
         scenario.temporary = try wc.files.TemporaryDir.create(io, std.testing.allocator);
         scenario.environ = std.process.Environ.Map.init(scenario.arena.allocator());
         scenario.captured = std.Io.Writer.Allocating.init(scenario.arena.allocator());
-        scenario.stdout = .{ .writer = &scenario.captured.writer };
         scenario.errors = .init(std.testing.allocator);
-        file_list = &.{};
         return scenario;
     }
 
@@ -111,7 +104,7 @@ pub const Scenario = struct {
             try self.temporary.write(io, std.testing.allocator, entry[0], entry[1]);
             try paths.append(self.allocator(), entry[0]);
         }
-        file_list = try paths.toOwnedSlice(self.allocator());
+        self.file_lister.files = try paths.toOwnedSlice(self.allocator());
     }
 
     //
@@ -131,9 +124,9 @@ pub const Scenario = struct {
             .io = io,
             .environ = &self.environ,
             .cwd = self.temporary.path,
-            .list_files = listFromScenario,
+            .list_files = &self.file_lister,
             .platform = platform,
-            .stdout = &self.stdout,
+            .stdout = &self.captured.writer,
             .stderr = &self.errors.writer,
         };
     }

@@ -71,25 +71,8 @@ test "printStructured writes the rendering and one newline" {
     try root.put(allocator, "targets", .{ .array = value.newArray(allocator) });
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var stdout = output.Output{ .writer = &captured.writer };
-    try output.printStructured(allocator, &stdout, .{ .object = root }, .yaml);
+    const stdout = &captured.writer;
+    try output.printStructured(allocator, stdout, .{ .object = root }, .yaml);
 
     try testing.expectEqualStrings("targets: []\n", captured.written());
-    try testing.expect(!stdout.failed);
-}
-
-test "Output writes lines and blank lines" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
-    const allocator = arena.allocator();
-
-    var captured = std.Io.Writer.Allocating.init(allocator);
-    var stdout = output.Output{ .writer = &captured.writer };
-
-    stdout.line("first {d}", .{1});
-    stdout.blank();
-    stdout.line("last", .{});
-
-    try testing.expectEqualStrings("first 1\n\nlast\n", captured.written());
-    try testing.expect(!stdout.failed);
 }

@@ -10,29 +10,25 @@ const output_module = @import("output.zig");
 const file_hashes_test = @import("file_hashes.test.zig");
 const Baseline = baseline_store.Baseline;
 const ChangedFile = changed_files.ChangedFile;
-const Output = output_module.Output;
+const FileLister = @import("list_files.zig").FileLister;
 const testing = std.testing;
 
 //
 // A file lister that answers with a fixed list, so the flow can be driven without a git repository.
 //
-// The list is a module-level value because a Zig function pointer carries no captured state, so the
-// fake lister has nowhere else to keep it. A test sets it just before the run it belongs to.
-//
-var fake_file_list: []const []const u8 = &.{};
-
-fn fakeLister(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+fn fakeLister(lister: *const FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
     _ = io;
     _ = environ;
     _ = root_dir;
     _ = stderr;
-    return allocator.dupe([]const u8, fake_file_list);
+    return allocator.dupe([]const u8, lister.files);
 }
 
 //
 // A file lister that fails the way a directory outside a git repository does.
 //
-fn failingLister(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+fn failingLister(lister: *const FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+    _ = lister;
     _ = io;
     _ = environ;
     _ = allocator;
@@ -48,8 +44,13 @@ const Harness = struct {
     arena: std.heap.ArenaAllocator,
     temporary: files.TemporaryDir,
     captured: std.Io.Writer.Allocating,
-    stdout: Output,
     errors: std.Io.Writer.Allocating,
+
+    //
+    // Answers with the files `project` wrote. The context points at it, so a project written after
+    // the context was made is still what the run sees.
+    //
+    file_lister: FileLister,
 
     //
     // Empty, because the fake lister never spawns anything. Held here so the context can point at a
@@ -58,7 +59,7 @@ const Harness = struct {
     environ: std.process.Environ.Map,
 
     //
-    // Heap allocated, because `stdout` points at the writer inside `captured` and a copy of the struct
+    // Heap allocated, because the context points at the writer inside `captured` and a copy of the struct
     // would leave that pointer aimed at the wrong place.
     //
     fn create(io: std.Io) !*Harness {
@@ -67,14 +68,13 @@ const Harness = struct {
             .arena = std.heap.ArenaAllocator.init(testing.allocator),
             .temporary = undefined,
             .captured = undefined,
-            .stdout = undefined,
             .errors = undefined,
+            .file_lister = .{ .list = fakeLister },
             .environ = undefined,
         };
         harness.temporary = try files.TemporaryDir.create(io, std.testing.allocator);
         harness.environ = std.process.Environ.Map.init(harness.arena.allocator());
         harness.captured = std.Io.Writer.Allocating.init(harness.arena.allocator());
-        harness.stdout = .{ .writer = &harness.captured.writer };
         harness.errors = .init(testing.allocator);
         return harness;
     }
@@ -101,7 +101,7 @@ const Harness = struct {
             try self.temporary.write(io, std.testing.allocator, entry[0], entry[1]);
             try paths.append(self.allocator(), entry[0]);
         }
-        fake_file_list = try paths.toOwnedSlice(self.allocator());
+        self.file_lister.files = try paths.toOwnedSlice(self.allocator());
     }
 
     //
@@ -113,9 +113,9 @@ const Harness = struct {
             .io = io,
             .environ = &self.environ,
             .cwd = self.temporary.path,
-            .list_files = fakeLister,
+            .list_files = &self.file_lister,
             .platform = platform,
-            .stdout = &self.stdout,
+            .stdout = &self.captured.writer,
             .stderr = &self.errors.writer,
         };
     }
@@ -416,7 +416,7 @@ test "report passes on the file lister's failure" {
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{});
 
     var context = harness.context(testing.io, "linux");
-    context.list_files = failingLister;
+    context.list_files = &.{ .list = failingLister };
 
     try testing.expectError(error.Failed, run.compareFileTree(&context, .{ .options = .{}, .mode = .summary }));
     try testing.expect(std.mem.indexOf(u8, harness.errors.written(), "git ls-files failed") != null);
@@ -627,7 +627,7 @@ test "listTargets needs neither a baseline nor a file listing" {
     try harness.project(testing.io, TWO_TARGET_CONFIG, &.{});
 
     var context = harness.context(testing.io, "linux");
-    context.list_files = failingLister;
+    context.list_files = &.{ .list = failingLister };
 
     //
     // The lister would fail if it were called. That it is not is the point: "what could run here" is
@@ -707,13 +707,13 @@ test "reportTargetNames prints one name per line" {
     defer arena.deinit();
 
     var captured = std.Io.Writer.Allocating.init(arena.allocator());
-    var stdout = Output{ .writer = &captured.writer };
+    const stdout = &captured.writer;
 
-    run.reportTargetNames(&stdout, &.{ "unit", "documentation" });
+    try run.reportTargetNames(stdout, &.{ "unit", "documentation" });
     try testing.expectEqualStrings("unit\ndocumentation\n", captured.written());
 
     captured.clearRetainingCapacity();
-    run.reportTargetNames(&stdout, &.{});
+    try run.reportTargetNames(stdout, &.{});
     try testing.expectEqualStrings("", captured.written());
 }
 
@@ -808,9 +808,9 @@ test "reportChangedFiles says how many were checked when nothing changed" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var stdout = Output{ .writer = &captured.writer };
+    const stdout = &captured.writer;
 
-    try run.reportChangedFiles(allocator, &stdout, &.{}, 42);
+    try run.reportChangedFiles(allocator, stdout, &.{}, 42);
     try testing.expectEqualStrings("No files have changed since the baseline. 42 file(s) checked.\n", captured.written());
 }
 
@@ -820,9 +820,9 @@ test "reportChangedFiles lists each change and counts them" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var stdout = Output{ .writer = &captured.writer };
+    const stdout = &captured.writer;
 
-    try run.reportChangedFiles(allocator, &stdout, &.{
+    try run.reportChangedFiles(allocator, stdout, &.{
         .{ .path = "src/a.ts", .kind = .modified, .hash = "0123456789abcdef00", .previous_hash = "old" },
     }, 4);
 
@@ -841,7 +841,7 @@ test "reportCategorizedChanges renders the whole summary view" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var stdout = Output{ .writer = &captured.writer };
+    const stdout = &captured.writer;
 
     var unit_changes = [_]ChangedFile{.{ .path = "src/a.ts", .kind = .added, .hash = "aaaabbbbccccdddd11", .previous_hash = "" }};
     var stray = [_]ChangedFile{.{ .path = "stray/x.ts", .kind = .added, .hash = "1111222233334444ff", .previous_hash = "" }};
@@ -852,7 +852,7 @@ test "reportCategorizedChanges renders the whole summary view" {
         .{ .name = "elsewhere-only", .watched_paths = &.{}, .applies_here = false, .ever_captured = true, .changed_files = &.{} },
     };
 
-    try run.reportCategorizedChanges(allocator, &stdout, .{ .targets = &targets, .unwatched_files = &stray }, &unit_changes, 9);
+    try run.reportCategorizedChanges(allocator, stdout, .{ .targets = &targets, .unwatched_files = &stray }, &unit_changes, 9);
 
     try testing.expectEqualStrings(
         \\Changed since the baseline:
@@ -876,11 +876,11 @@ test "renderReport in text mode explains a missing baseline before listing" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var stdout = Output{ .writer = &captured.writer };
+    const stdout = &captured.writer;
 
     var changes = [_]ChangedFile{.{ .path = "src/a.ts", .kind = .added, .hash = "abcdef0123456789ff", .previous_hash = "" }};
 
-    try run.renderReport(allocator, &stdout, .{
+    try run.renderReport(allocator, stdout, .{
         .has_baseline = false,
         .file_count = 1,
         .changes = &changes,
@@ -905,10 +905,10 @@ test "renderReport in targets mode never explains a missing baseline" {
     const allocator = arena.allocator();
 
     var captured = std.Io.Writer.Allocating.init(allocator);
-    var stdout = Output{ .writer = &captured.writer };
+    const stdout = &captured.writer;
 
     var names = [_][]const u8{"unit"};
-    try run.renderReport(allocator, &stdout, .{
+    try run.renderReport(allocator, stdout, .{
         .has_baseline = false,
         .file_count = 1,
         .changes = &.{},

@@ -18,7 +18,6 @@ const FileHashes = file_hashes_module.FileHashes;
 const ChangedFile = changed_files.ChangedFile;
 const CategorizedChanges = categorize.CategorizedChanges;
 const FileLister = list_files.FileLister;
-const Output = output_module.Output;
 const OutputFormat = output_module.OutputFormat;
 
 //
@@ -139,7 +138,7 @@ pub const Context = struct {
     //
     // How the file list is obtained.
     //
-    list_files: FileLister,
+    list_files: *const FileLister,
 
     //
     // The platform name a target's "platforms" list is matched against.
@@ -149,7 +148,7 @@ pub const Context = struct {
     //
     // Where the output goes.
     //
-    stdout: *Output,
+    stdout: *std.Io.Writer,
 
     //
     // Where the message goes when something fails.
@@ -242,7 +241,7 @@ fn hashFileTree(context: *const Context, options: ReportOptions) !HashedFileTree
     const cache_dir = try files.resolvePath(allocator, root_dir, config.cache_dir);
     var cache = try cache_store.loadCache(context.io, allocator, cache_dir);
 
-    const listed = try context.list_files(context.io, context.environ, allocator, root_dir, context.stderr);
+    const listed = try context.list_files.list(context.list_files, context.io, context.environ, allocator, root_dir, context.stderr);
     const file_paths = try list_files.filterIgnoredFiles(allocator, listed, config.ignore);
     const hashed = try file_hash.hashFiles(context.io, allocator, root_dir, file_paths, &cache.file_hashes);
 
@@ -356,7 +355,7 @@ fn lessThanChangedFile(_: void, left: ChangedFile, right: ChangedFile) bool {
 //
 // Renders a result in the view and format that were asked for.
 //
-pub fn renderReport(allocator: std.mem.Allocator, stdout: *Output, result: ReportResult, mode: ReportMode, format: OutputFormat) std.mem.Allocator.Error!void {
+pub fn renderReport(allocator: std.mem.Allocator, stdout: *std.Io.Writer, result: ReportResult, mode: ReportMode, format: OutputFormat) !void {
     if (format != .text) {
         return output_module.printStructured(allocator, stdout, try structuredReport(allocator, result, mode), format);
     }
@@ -371,8 +370,8 @@ pub fn renderReport(allocator: std.mem.Allocator, stdout: *Output, result: Repor
     // why the list is the whole project.
     //
     if (!result.has_baseline) {
-        stdout.line("No baseline recorded yet, so every file counts as new. {d} file(s) in the working tree.", .{result.file_count});
-        stdout.blank();
+        try stdout.print("No baseline recorded yet, so every file counts as new. {d} file(s) in the working tree.\n", .{result.file_count});
+        try stdout.writeAll("\n");
     }
 
     if (mode == .files) {
@@ -464,7 +463,7 @@ pub fn listTargets(context: *const Context, options: ReportOptions) !u8 {
         return 0;
     }
 
-    reportTargetNames(context.stdout, names.items);
+    try reportTargetNames(context.stdout, names.items);
     return 0;
 }
 
@@ -519,7 +518,7 @@ pub fn runBaseline(context: *const Context, options: ReportOptions, target_names
         try names.append(allocator, target.name);
     }
 
-    context.stdout.line("Captured the baseline for {d} target(s): {s}.", .{
+    try context.stdout.print("Captured the baseline for {d} target(s): {s}.\n", .{
         to_capture.items.len, try std.mem.join(allocator, ", ", names.items),
     });
     return 0;
@@ -555,7 +554,7 @@ fn joinTargetNames(allocator: std.mem.Allocator, config: Config) std.mem.Allocat
 pub fn runCacheCapture(context: *const Context, options: ReportOptions) !u8 {
     var tree = try hashFileTree(context, options);
 
-    context.stdout.line("Cache captured. {d} file hash(es) stored. The baseline is untouched.", .{tree.file_hashes.count()});
+    try context.stdout.print("Cache captured. {d} file hash(es) stored. The baseline is untouched.\n", .{tree.file_hashes.count()});
     return 0;
 }
 
@@ -564,9 +563,9 @@ pub fn runCacheCapture(context: *const Context, options: ReportOptions) !u8 {
 // having to pick it out of prose. Nothing changed means no output at all, which reads as an empty
 // list rather than as a line a script would have to special-case.
 //
-pub fn reportTargetNames(stdout: *Output, names: []const []const u8) void {
+pub fn reportTargetNames(stdout: *std.Io.Writer, names: []const []const u8) !void {
     for (names) |name| {
-        stdout.line("{s}", .{name});
+        try stdout.print("{s}\n", .{name});
     }
 }
 
@@ -611,32 +610,32 @@ pub fn filterIgnoredFileHashes(allocator: std.mem.Allocator, recorded: *const Fi
 // Prints every file that differs from the baseline, with its hash. This is the flat view, for "what
 // have I actually touched", as opposed to the per-target view below.
 //
-pub fn reportChangedFiles(allocator: std.mem.Allocator, stdout: *Output, changes: []const ChangedFile, file_count: usize) std.mem.Allocator.Error!void {
+pub fn reportChangedFiles(allocator: std.mem.Allocator, stdout: *std.Io.Writer, changes: []const ChangedFile, file_count: usize) !void {
     if (changes.len == 0) {
-        stdout.line("No files have changed since the baseline. {d} file(s) checked.", .{file_count});
+        try stdout.print("No files have changed since the baseline. {d} file(s) checked.\n", .{file_count});
         return;
     }
 
-    stdout.line("Changed since the baseline:", .{});
+    try stdout.print("Changed since the baseline:\n", .{});
     for (try changed_files.formatChangedFiles(allocator, changes)) |line| {
-        stdout.line("{s}", .{line});
+        try stdout.print("{s}\n", .{line});
     }
-    stdout.blank();
-    stdout.line("{d} changed, {d} file(s) checked.", .{ changes.len, file_count });
+    try stdout.writeAll("\n");
+    try stdout.print("{d} changed, {d} file(s) checked.\n", .{ changes.len, file_count });
 }
 
 //
 // Prints each target with the changed files that fall under it, then any changed file that no target
 // watches. This is the main view: it answers "what changed, and what does it affect".
 //
-pub fn reportCategorizedChanges(allocator: std.mem.Allocator, stdout: *Output, categorized: CategorizedChanges, changes: []const ChangedFile, file_count: usize) std.mem.Allocator.Error!void {
+pub fn reportCategorizedChanges(allocator: std.mem.Allocator, stdout: *std.Io.Writer, categorized: CategorizedChanges, changes: []const ChangedFile, file_count: usize) !void {
     if (changes.len == 0) {
-        stdout.line("No files have changed since the baseline. {d} file(s) checked.", .{file_count});
+        try stdout.print("No files have changed since the baseline. {d} file(s) checked.\n", .{file_count});
         return;
     }
 
-    stdout.line("Changed since the baseline:", .{});
-    stdout.blank();
+    try stdout.print("Changed since the baseline:\n", .{});
+    try stdout.writeAll("\n");
 
     for (categorized.targets) |target| {
         //
@@ -645,29 +644,29 @@ pub fn reportCategorizedChanges(allocator: std.mem.Allocator, stdout: *Output, c
         // they had misspelled the target's name.
         //
         if (!target.applies_here) {
-            stdout.line("  {s}: wrong-platform", .{target.name});
+            try stdout.print("  {s}: wrong-platform\n", .{target.name});
             continue;
         }
         if (target.changed_files.len == 0) {
-            stdout.line("  {s}: unchanged", .{target.name});
+            try stdout.print("  {s}: unchanged\n", .{target.name});
             continue;
         }
-        stdout.line("  {s}: {d} changed", .{ target.name, target.changed_files.len });
+        try stdout.print("  {s}: {d} changed\n", .{ target.name, target.changed_files.len });
         for (try changed_files.formatChangedFiles(allocator, target.changed_files)) |line| {
-            stdout.line("  {s}", .{line});
+            try stdout.print("  {s}\n", .{line});
         }
     }
 
     if (categorized.unwatched_files.len > 0) {
-        stdout.blank();
-        stdout.line("  Watched by no target: {d} changed", .{categorized.unwatched_files.len});
+        try stdout.writeAll("\n");
+        try stdout.print("  Watched by no target: {d} changed\n", .{categorized.unwatched_files.len});
         for (try changed_files.formatChangedFiles(allocator, categorized.unwatched_files)) |line| {
-            stdout.line("  {s}", .{line});
+            try stdout.print("  {s}\n", .{line});
         }
     }
 
-    stdout.blank();
-    stdout.line("{d} changed, {d} file(s) checked.", .{ changes.len, file_count });
+    try stdout.writeAll("\n");
+    try stdout.print("{d} changed, {d} file(s) checked.\n", .{ changes.len, file_count });
 }
 
 test {

@@ -18,7 +18,17 @@ const MAX_GIT_OUTPUT_BYTES = 64 * 1024 * 1024;
 // directory whose contents the caller chose. listRepoFiles below is the one the CLI supplies, and it
 // is the only implementation that ships.
 //
-pub const FileLister = *const fn (io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) error{ Failed, OutOfMemory, WriteFailed }![][]const u8;
+pub const FileLister = struct {
+    //
+    // The files a lister that does not ask git answers with. listRepoFiles ignores it.
+    //
+    files: []const []const u8 = &.{},
+
+    //
+    // Lists the files. It is handed the lister it belongs to, so it can read `files`.
+    //
+    list: *const fn (lister: *const FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) error{ Failed, OutOfMemory, WriteFailed }![][]const u8,
+};
 
 //
 // Lists every file in the working tree that git would consider part of the project: tracked files
@@ -26,7 +36,8 @@ pub const FileLister = *const fn (io: std.Io, environ: *const std.process.Enviro
 // .gitignore semantics without hand-writing an ignore matcher, at the cost of requiring the project
 // to be a git repository.
 //
-pub fn listRepoFiles(io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+pub fn listRepoFiles(lister: *const FileLister, io: std.Io, environ: *const std.process.Environ.Map, allocator: std.mem.Allocator, root_dir: []const u8, stderr: *std.Io.Writer) ![][]const u8 {
+    _ = lister;
     return parseGitFileList(allocator, try runGitLsFiles(io, environ, allocator, root_dir, stderr));
 }
 

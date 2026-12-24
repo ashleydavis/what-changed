@@ -53,45 +53,6 @@ pub fn parseOutputFormat(given: ?[]const u8, stderr: *std.Io.Writer) !OutputForm
 }
 
 //
-// Where a command's output goes.
-//
-// The reporting code prints a great many lines and none of them can usefully fail: if stdout has
-// gone away there is nothing to say and nowhere to say it. So printing does not return an error,
-// and the reporting functions stay free of handling that would only ever describe a broken pipe.
-//
-// The failure is recorded rather than dropped, so the CLI can still exit non-zero if the output
-// never made it anywhere. A caller that redirects into a full disk gets told.
-//
-pub const Output = struct {
-    //
-    // Where the text goes. A buffered file writer in the CLI, and a growing buffer in a test, which
-    // is what lets a test assert on whole reports rather than on the pieces they are built from.
-    //
-    writer: *std.Io.Writer,
-
-    //
-    // Whether any write failed.
-    //
-    failed: bool = false,
-
-    //
-    // Prints one line, adding the newline.
-    //
-    pub fn line(self: *Output, comptime fmt: []const u8, args: anytype) void {
-        self.writer.print(fmt ++ "\n", args) catch {
-            self.failed = true;
-        };
-    }
-
-    //
-    // Prints an empty line, which the reports use to separate their sections.
-    //
-    pub fn blank(self: *Output) void {
-        self.line("", .{});
-    }
-};
-
-//
 // Renders a value in whichever machine-readable format was asked for, without a trailing newline.
 //
 // Both formats render the identical object, so switching between them changes only the punctuation.
@@ -113,8 +74,8 @@ pub fn renderStructured(allocator: std.mem.Allocator, root: Value, format: Outpu
 //
 // Prints a value in whichever machine-readable format was asked for.
 //
-pub fn printStructured(allocator: std.mem.Allocator, stdout: *Output, root: Value, format: OutputFormat) std.mem.Allocator.Error!void {
-    stdout.line("{s}", .{try renderStructured(allocator, root, format)});
+pub fn printStructured(allocator: std.mem.Allocator, stdout: *std.Io.Writer, root: Value, format: OutputFormat) !void {
+    try stdout.print("{s}\n", .{try renderStructured(allocator, root, format)});
 }
 
 test {

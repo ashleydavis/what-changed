@@ -33,19 +33,19 @@ pub fn versionCommand(context: *const Context, output: ?[]const u8) !u8 {
         return 0;
     }
 
-    context.stdout.line("what-changed {s}", .{wc.version.version});
+    try context.stdout.print("what-changed {s}\n", .{wc.version.version});
 
     if (is_built) {
         const commit = wc.version.build_metadata.commit_hash;
-        context.stdout.line("Commit: {s}", .{commit[0..@min(8, commit.len)]});
+        try context.stdout.print("Commit: {s}\n", .{commit[0..@min(8, commit.len)]});
         if (!std.mem.eql(u8, wc.version.build_metadata.build_date, "development")) {
-            context.stdout.line("Built: {s}", .{wc.version.build_metadata.build_date});
+            try context.stdout.print("Built: {s}\n", .{wc.version.build_metadata.build_date});
         }
         if (wc.version.build_metadata.is_pre_release) {
-            context.stdout.line("Type: pre-release build", .{});
+            try context.stdout.print("Type: pre-release build\n", .{});
         }
     } else {
-        context.stdout.line("Built from source, not from a release.", .{});
+        try context.stdout.print("Built from source, not from a release.\n", .{});
     }
 
     return 0;

@@ -36,7 +36,7 @@ pub fn cacheResetCommand(context: *const Context, options: ReportOptions) !u8 {
         return error.Failed;
     };
 
-    context.stdout.line("Cache reset. The next report will rehash every file. The baseline is untouched.", .{});
+    try context.stdout.print("Cache reset. The next report will rehash every file. The baseline is untouched.\n", .{});
     return 0;
 }
 
@@ -69,10 +69,10 @@ pub fn cacheShowCommand(context: *const Context, options: ReportOptions) !u8 {
         return 0;
     }
 
-    context.stdout.line("Cache directory: {s}", .{cache_dir});
-    context.stdout.line("{d} file hash(es) cached.", .{entry_count});
-    context.stdout.blank();
-    context.stdout.line("This is a file hash cache only. Resetting it changes nothing about what is reported.", .{});
+    try context.stdout.print("Cache directory: {s}\n", .{cache_dir});
+    try context.stdout.print("{d} file hash(es) cached.\n", .{entry_count});
+    try context.stdout.writeAll("\n");
+    try context.stdout.print("This is a file hash cache only. Resetting it changes nothing about what is reported.\n", .{});
     return 0;
 }
 

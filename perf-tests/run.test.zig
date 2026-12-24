@@ -63,17 +63,11 @@ test "elapsedMs measures forwards" {
 }
 
 test "measurementFor finds a recorded result and reports a missing one" {
-    var arena = std.heap.ArenaAllocator.init(testing.allocator);
-    defer arena.deinit();
+    const results = [_]run.BenchmarkResult{.{ .name = "hash", .file_count = 100, .milliseconds = 2.5 }};
 
-    run.results = .empty;
-    try run.results.append(arena.allocator(), .{ .name = "hash", .file_count = 100, .milliseconds = 2.5 });
-
-    try testing.expectEqual(@as(f64, 2.5), run.measurementFor("hash", 100).?);
-    try testing.expect(run.measurementFor("hash", 1000) == null);
-    try testing.expect(run.measurementFor("other", 100) == null);
-
-    run.results = .empty;
+    try testing.expectEqual(@as(f64, 2.5), run.measurementFor(&results, "hash", 100).?);
+    try testing.expect(run.measurementFor(&results, "hash", 1000) == null);
+    try testing.expect(run.measurementFor(&results, "other", 100) == null);
 }
 
 test "stageNames lists each stage once, in the order first measured" {
@@ -81,17 +75,62 @@ test "stageNames lists each stage once, in the order first measured" {
     defer arena.deinit();
     const allocator = arena.allocator();
 
-    run.results = .empty;
-    try run.results.append(allocator, .{ .name = "cold", .file_count = 100, .milliseconds = 1 });
-    try run.results.append(allocator, .{ .name = "warm", .file_count = 100, .milliseconds = 1 });
-    try run.results.append(allocator, .{ .name = "cold", .file_count = 1000, .milliseconds = 1 });
+    const results = [_]run.BenchmarkResult{
+        .{ .name = "cold", .file_count = 100, .milliseconds = 1 },
+        .{ .name = "warm", .file_count = 100, .milliseconds = 1 },
+        .{ .name = "cold", .file_count = 1000, .milliseconds = 1 },
+    };
 
-    const names = try run.stageNames(allocator);
+    const names = try run.stageNames(allocator, &results);
     try testing.expectEqual(@as(usize, 2), names.len);
     try testing.expectEqualStrings("cold", names[0]);
     try testing.expectEqualStrings("warm", names[1]);
+}
 
-    run.results = .empty;
+test "record keeps the result and prints it as it happens" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var results: std.ArrayList(run.BenchmarkResult) = .empty;
+    var captured = std.Io.Writer.Allocating.init(allocator);
+    const stdout = &captured.writer;
+
+    try run.record(allocator, &results, stdout, "hash", 100, 2.5);
+
+    try testing.expectEqual(@as(usize, 1), results.items.len);
+    try testing.expectEqualStrings("hash", results.items[0].name);
+    try testing.expectEqualStrings("  hash at 100 files: 2.5ms\n", captured.written());
+}
+
+test "printHeader prints the column names and the markdown separator" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+
+    var captured = std.Io.Writer.Allocating.init(arena.allocator());
+    const stdout = &captured.writer;
+
+    try run.printHeader(stdout);
+
+    try testing.expectEqualStrings(
+        "| Stage | 100 files | 1000 files | 5000 files | 20000 files |\n| --- | --- | --- | --- | --- |\n",
+        captured.written(),
+    );
+}
+
+test "printTable prints the totals, then the same results per file, leaving a missing size empty" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+
+    var captured = std.Io.Writer.Allocating.init(allocator);
+    const stdout = &captured.writer;
+
+    const results = [_]run.BenchmarkResult{.{ .name = "hash", .file_count = 100, .milliseconds = 2.5 }};
+    try run.printTable(allocator, &results, stdout);
+
+    try testing.expect(std.mem.indexOf(u8, captured.written(), "| hash | 2.5ms |  |  |  |\n") != null);
+    try testing.expect(std.mem.indexOf(u8, captured.written(), "| hash (per file) | 25.00us |  |  |  |\n") != null);
 }
 
 test "benchmarkSize measures every stage and stays within budget" {
@@ -104,14 +143,14 @@ test "benchmarkSize measures every stage and stays within budget" {
     // Run at a tiny size, so the benchmark's own correctness is checked without the test suite
     // paying for a twenty-thousand-file tree.
     //
-    run.results = .empty;
+    var results: std.ArrayList(run.BenchmarkResult) = .empty;
     var captured = std.Io.Writer.Allocating.init(allocator);
-    run.stdout = .{ .writer = &captured.writer };
+    const stdout = &captured.writer;
 
-    try testing.expect(try run.benchmarkSize(io, allocator, 60));
-    try testing.expectEqual(@as(usize, 4), run.results.items.len);
+    try testing.expect(try run.benchmarkSize(io, allocator, &results, stdout, 60));
+    try testing.expectEqual(@as(usize, 4), results.items.len);
 
-    for (run.results.items) |result| {
+    for (results.items) |result| {
         try testing.expectEqual(@as(usize, 60), result.file_count);
         try testing.expect(result.milliseconds >= 0);
     }
@@ -120,7 +159,5 @@ test "benchmarkSize measures every stage and stays within budget" {
     // The warm run must be faster than the cold one. That is the whole claim the cache makes, and a
     // change that broke it would otherwise show up only as a slow build nobody traced back here.
     //
-    try testing.expect(run.results.items[1].milliseconds < run.results.items[0].milliseconds);
-
-    run.results = .empty;
+    try testing.expect(results.items[1].milliseconds < results.items[0].milliseconds);
 }

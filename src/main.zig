@@ -11,7 +11,6 @@ const summary_cmd = @import("cmd/summary.zig");
 const targets_cmd = @import("cmd/targets.zig");
 const version_cmd = @import("cmd/version.zig");
 
-const Output = wc.output.Output;
 const Context = wc.run.Context;
 
 //
@@ -89,7 +88,7 @@ pub fn main(init: std.process.Init) u8 {
     const allocator = init.arena.allocator();
 
     var stdout_file = std.Io.File.stdout().writer(init.io, &.{});
-    var stdout = Output{ .writer = &stdout_file.interface };
+    const stdout = &stdout_file.interface;
 
     //
     // Unbuffered, so every message reaches the terminal as soon as it is written, even when the
@@ -97,25 +96,19 @@ pub fn main(init: std.process.Init) u8 {
     //
     var stderr_file = std.Io.File.stderr().writer(init.io, &.{});
 
-    const exit_code = run(init, allocator, &stdout, &stderr_file.interface) catch |err| blk: {
+    const exit_code = run(init, allocator, stdout, &stderr_file.interface) catch |err| blk: {
         //
-        // A refusal has printed its message already. Running out of memory is the one failure
-        // that has not, because nothing could be said at the point it happened.
+        // A refusal has printed its message already. Running out of memory and a failed write have
+        // not, because nothing could be said at the point they happened.
         //
         if (err == error.OutOfMemory) {
             stderr_file.interface.writeAll("what-changed ran out of memory.\n") catch {};
         }
+        if (err == error.WriteFailed) {
+            stderr_file.interface.writeAll("what-changed could not write its output.\n") catch {};
+        }
         break :blk 1;
     };
-
-    //
-    // A write that failed is noticed rather than ignored: output that never arrived is a failed run,
-    // however well the work behind it went.
-    //
-    if (stdout.failed) {
-        stderr_file.interface.writeAll("what-changed could not write its output.\n") catch {};
-        return 1;
-    }
 
     return exit_code;
 }
@@ -123,7 +116,7 @@ pub fn main(init: std.process.Init) u8 {
 //
 // Builds the command line and runs whatever it asked for.
 //
-fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *Output, stderr: *std.Io.Writer) !u8 {
+fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *std.Io.Writer, stderr: *std.Io.Writer) !u8 {
     const argv = init.minimal.args.toSlice(allocator) catch |err| {
         try stderr.print("Failed to read the command line: {s}\n", .{@errorName(err)});
         return error.Failed;
@@ -144,6 +137,11 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *Output, st
         return error.Failed;
     };
 
+    //
+    // Asks git, and lives until the run returns, which is as long as the context points at it.
+    //
+    const git_lister: wc.list_files.FileLister = .{ .list = wc.list_files.listRepoFiles };
+
     const context = try allocator.create(Context);
     context.* = .{
         .allocator = allocator,
@@ -158,7 +156,7 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *Output, st
         //
         .environ = init.environ_map,
         .cwd = cwd,
-        .list_files = wc.list_files.listRepoFiles,
+        .list_files = &git_lister,
         .platform = platformName(),
         .stdout = stdout,
         .stderr = stderr,
@@ -172,11 +170,11 @@ fn run(init: std.process.Init, allocator: std.mem.Allocator, stdout: *Output, st
     // not ask for and cannot see coming.
     //
     if (widened.items.len == 0) {
-        try commander.writeHelp(stdout.writer, program, allocator);
+        try commander.writeHelp(stdout, program, allocator);
         return 0;
     }
 
-    var runner = commander.Program{ .out = stdout.writer };
+    var runner = commander.Program{ .out = stdout };
     commander.parse(&runner, program, widened.items) catch |err| switch (err) {
         //
         // Help and the version printed successfully, which is not a failure.

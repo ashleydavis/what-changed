@@ -170,7 +170,7 @@ test "listRepoFiles lists what git reports in a real repository" {
 
     var errors: std.Io.Writer.Allocating = .init(testing.allocator);
     defer errors.deinit();
-    const listed = list_files.listRepoFiles(io, &environment, allocator, temporary.path, &errors.writer) catch |err| {
+    const listed = list_files.listRepoFiles(&.{ .list = list_files.listRepoFiles }, io, &environment, allocator, temporary.path, &errors.writer) catch |err| {
         std.debug.print("listRepoFiles failed: {s}\n", .{errors.written()});
         return err;
     };
