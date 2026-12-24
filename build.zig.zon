@@ -29,10 +29,12 @@
     },
 
     // Reading YAML config files: libyaml, the YAML project's C library, compiled from source by
-    // build.zig. Parsing the command line: commander-zig, taken from the checkout beside this one
-    // while the two change together.
+    // build.zig. Parsing the command line: commander-zig, at a published commit.
     .dependencies = .{
-        .commander = .{ .path = "../commander" },
+        .commander = .{
+            .url = "https://github.com/ashleydavis/commander-zig/archive/737cf11a3d529780b93e222eb275fd82b35e0d23.tar.gz",
+            .hash = "commander-0.1.0-ZtBMaeQ8CwAadgswAxxYw1Pj0-fb21cYlqxj3AbbcD6e",
+        },
         .libyaml = .{
             .url = "https://github.com/yaml/libyaml/archive/refs/tags/0.2.7.tar.gz",
             .hash = "N-V-__8AAHO8CgBW61ftz84glMw2GE18BZFmg1zAc3sq8K25",

@@ -108,7 +108,7 @@ Where it does not matter: a single check in a build that already takes minutes.
 
 **Nothing is recomputed between stages.** The run carries the hashes it computed, so recording them after a passing run needs no second pass over the tree.
 
-**One arena for the whole run.** Every allocation is needed until the run ends and none is needed after, which is exactly the case an arena is for. No function has to think about freeing, and no failure path can leak.
+**One arena for the whole run.** Nearly every allocation is needed until the run ends, which is the case an arena is for: the CLI hands it to everything, and the whole of it is freed in one step at exit.
 
 ## Why it is not faster
 
@@ -143,7 +143,7 @@ Both were driven through about sixty invocations covering every command, every o
 
 | | TypeScript | This implementation |
 | --- | --- | --- |
-| Malformed YAML config | `what-changed config is not valid YAML: Sequence item without - indicator at line 3, column 1: ...` | `what-changed config is not valid YAML: this line is indented further than the block it follows, so nothing owns it at line 3, column 4` |
+| Malformed YAML config | `what-changed config is not valid YAML: Sequence item without - indicator at line 3, column 1: ...` | `what-changed config is not valid YAML: did not find expected '-' indicator at line 3, column 4` |
 | Malformed JSON config | `what-changed config is not valid JSON: JSON Parse error: Expected '}'` | `what-changed config is not valid JSON: it holds a character that cannot appear there` |
 
 Both refuse the same configs, with the same message prefix and the same exit code. Only the diagnostic after the colon differs, because it comes from a different parser. Matching it exactly would have meant reproducing another library's error formatting, for text that nothing parses.
