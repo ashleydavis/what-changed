@@ -19,7 +19,7 @@ This really helps in a pre-commit hook, where you want to compile/build/test eve
 
 `what-changed` answers one question: since the point you last recorded as good, which files changed and which compile/build/test targets does that invalidate? What you do with the answer is up to you. Run the affected tests, build the affected packages, deploy the affected services, or whatever you want.
 
-It is built to be driven from your shell script that runs `what-changed`, it then knows the targets that changed, it runs the compile/build/test for those targets. It then updates the the "good" baseline or each target that passses. [`scripts/test-everything.sh`](scripts/test-everything.sh) in an example of the "test everything script" this repository uses for its Git pre-commit hook.
+It is built to be driven from your shell script that runs `what-changed`, it then knows the targets that changed, it runs the compile/build/test for those targets. It then updates the the "good" baseline or each target that passses. [`scripts/test-everything.sh`](scripts/test-everything.sh) is the "test everything" script this repository uses for its Git pre-commit hook.
 
 ## Why use it?
 
@@ -257,7 +257,7 @@ for TARGET_NAME in "${TARGETS[@]}"; do
 done
 ```
 
-Two examples of that script live in this repository: 
+Two examples of that script live in this repository:
 - [`scripts/test-everything.sh`](scripts/test-everything.sh): used in this project's Git pre-commit hook.
 - [`examples/example-project/scripts/test-everything.sh`](examples/example-project/scripts/test-everything.sh): example usage with a Node.js project.
 

@@ -1,39 +1,14 @@
 #!/usr/bin/env bash
-# Refuses a commit whose tests do not pass.
 #
-# Runs `./scripts/test-everything.sh`, which asks what-changed which targets have changes and runs only
-# those. A docs-only change runs nothing and the commit goes straight through; a change under src
-# runs compile, the unit tests, the smoke tests and the benchmarks.
+# Refuses a commit when scripts/test-everything.sh fails. scripts/install-hooks.sh turns it on.
 #
-# Nothing here fixes or stages anything: it reports and refuses, leaving the working copy alone.
+set -euo pipefail
+
 #
-# Bypass with `git commit --no-verify` (git handles that natively; there is no flag here).
+# Git sets these for hooks. The smoke tests run git in repositories of their own, and with these
+# set that git would act on this repository's index.
 #
-# Named without a .sh extension against the repository's usual convention because git only recognises
-# hooks by these exact filenames.
-set -uo pipefail
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX
 
-HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="$(cd "$HOOK_DIR/.." && pwd)"
-
-cd "$REPO_DIR"
-
-echo "pre-commit: running the tests for whatever changed"
-
-# Goes through mise when it is available so the pinned Zig version is used rather than whatever
-# happens to be first on PATH.
-run_everything() {
-    if command -v mise >/dev/null 2>&1; then
-        mise exec -- ./scripts/test-everything.sh
-    else
-        ./scripts/test-everything.sh
-    fi
-}
-
-if ! run_everything; then
-    echo "" >&2
-    echo "pre-commit FAILED. Commit anyway with: git commit --no-verify" >&2
-    exit 1
-fi
-
-echo "pre-commit: passed"
+# Through mise, which puts the zig, smk and what-changed versions from mise.toml on the PATH.
+mise exec -- ./scripts/test-everything.sh

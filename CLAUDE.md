@@ -11,6 +11,10 @@
 
 The marked `git init` in `smoke-tests/lib/what-changed.sh` is the only git command in the tests that may change state. Never add another: a `git add -A` in an earlier version of the tests hit the real repository and overwrote its branch pointer and index.
 
+## Commits
+
+Before a commit, run `git config --get core.hooksPath`. Unless it prints `.githooks`, run `./scripts/install-hooks.sh` to install the pre-commit hook, then commit.
+
 ## Comments
 
 Every top-level declaration in a `.zig` file gets a comment above it, `pub` or not: functions, `const`, `var`, and every struct, enum, union and error set. Every struct field gets one too.

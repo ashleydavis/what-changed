@@ -9,7 +9,7 @@ Needs [mise](https://mise.jdx.dev/), which fetches the Zig version set in [`mise
 ```bash
 git clone https://github.com/ashleydavis/what-changed.git
 cd what-changed
-mise install           # installs Zig and smk
+mise install           # installs Zig, smk and what-changed
 zig build release      # bin/x64/linux/what-changed
 ```
 
@@ -40,7 +40,15 @@ zig build                             # compiles the CLI (unoptimised)
 zig build release                     # the optimised binary the smoke tests drive
 zig build perf                        # benchmarks, fails if a stage blows its budget
 ./scripts/smoke-tests.sh              # checks against the real CLI process, with smk
-./scripts/test-everything.sh          # runs only what changed, in parallel, and stops at the first failure
+./scripts/test-everything.sh          # runs only what changed, all at once, and stops at the first failure
+```
+
+## Pre-commit hook
+
+[`.githooks/pre-commit`](../.githooks/pre-commit) runs `test-everything.sh` and refuses the commit when it fails. Turn it on once per clone:
+
+```bash
+./scripts/install-hooks.sh
 ```
 
 ## Smoke tests

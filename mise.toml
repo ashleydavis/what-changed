@@ -1,3 +1,4 @@
 [tools]
 zig = "0.16.0"
 "github:ashleydavis/smoker" = "0.0.3"
+"github:ashleydavis/what-changed" = "0.0.10"
