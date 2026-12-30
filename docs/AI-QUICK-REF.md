@@ -88,11 +88,13 @@ Put that chain inside the target's own command, not in the script that calls it.
 
 ## Driving it from a script
 
-Each target's own command records its baseline, so this script only decides what to run:
+Each target's own command records its baseline, so this script only decides what to run. It starts every changed target at the same time, so the run takes about as long as the slowest one. It stops as soon as one target fails and kills the rest, because one failure is enough to refuse a commit. Set it up this way:
 
 ```bash
+#!/usr/bin/env bash
 set -e
 
+# Runs the command for one target.
 run_target() {
     case "$1" in
         compile)  npm run build ;;
@@ -102,21 +104,77 @@ run_target() {
     esac
 }
 
+# Asked in an assignment of its own, so a failure of what-changed stops the script.
+CHANGED_TARGETS="$(what-changed targets)"
 TARGETS=()
 while IFS= read -r LINE; do
-    [ -n "$LINE" ] && TARGETS+=("$LINE")
-done <<< "$(what-changed targets)"
+    if [ -n "$LINE" ]; then
+        TARGETS+=("$LINE")
+    fi
+done <<< "$CHANGED_TARGETS"
 
 if [ ${#TARGETS[@]} -eq 0 ]; then
     echo "Nothing to do."
     exit 0
 fi
 
+# Kills a process and everything it started, so no test runner outlives the script.
+kill_tree() {
+    local child_pid
+    for child_pid in $(pgrep -P "$1"); do
+        kill_tree "$child_pid"
+    done
+    kill -TERM "$1" 2>/dev/null || true
+}
+
+# Kills the targets still running and removes the logs, on every exit.
+TARGET_PIDS=()
+TARGET_STATUSES=()
+LOG_DIR="$(mktemp -d)"
+stop_targets() {
+    local index
+    for index in "${!TARGET_PIDS[@]}"; do
+        if [ "${TARGET_STATUSES[$index]}" = "running" ]; then
+            kill_tree "${TARGET_PIDS[$index]}"
+        fi
+    done
+    wait 2>/dev/null
+    rm -rf "$LOG_DIR"
+}
+trap stop_targets EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# Start every target at once, each with a log of its own.
 for TARGET_NAME in "${TARGETS[@]}"; do
     echo "Running: $TARGET_NAME"
-    run_target "$TARGET_NAME"
+    run_target "$TARGET_NAME" > "$LOG_DIR/$TARGET_NAME.log" 2>&1 < /dev/null &
+    TARGET_PIDS+=("$!")
+    TARGET_STATUSES+=("running")
+done
+
+# Wait until all have passed or one has failed. `wait -n` needs bash 4.3 and macOS ships 3.2.
+RUNNING_COUNT=${#TARGETS[@]}
+while [ "$RUNNING_COUNT" -gt 0 ]; do
+    sleep 0.2
+    for INDEX in "${!TARGETS[@]}"; do
+        if [ "${TARGET_STATUSES[$INDEX]}" != "running" ] || kill -0 "${TARGET_PIDS[$INDEX]}" 2>/dev/null; then
+            continue
+        fi
+        RUNNING_COUNT=$((RUNNING_COUNT - 1))
+        TARGET_STATUSES[$INDEX]="finished"
+        if wait "${TARGET_PIDS[$INDEX]}"; then
+            echo "PASS: ${TARGETS[$INDEX]}"
+        else
+            echo "FAIL: ${TARGETS[$INDEX]}. Stopping the rest." >&2
+            cat "$LOG_DIR/${TARGETS[$INDEX]}.log" >&2
+            exit 1
+        fi
+    done
 done
 ```
+
+Every target must be safe to run at the same time as the others. When two of them write to the same output files, give each its own output directory and keep them as separate targets, so a change to one does not run the other.
 
 Working examples: [`scripts/test-everything.sh`](../scripts/test-everything.sh) and [`examples/example-project/`](../examples/example-project/).
 

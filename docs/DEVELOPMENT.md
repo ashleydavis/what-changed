@@ -40,7 +40,7 @@ zig build                             # compiles the CLI (unoptimised)
 zig build release                     # the optimised binary the smoke tests drive
 zig build perf                        # benchmarks, fails if a stage blows its budget
 ./scripts/smoke-tests.sh              # checks against the real CLI process, with smk
-./scripts/test-everything.sh          # runs only what changed, then moves the baseline
+./scripts/test-everything.sh          # runs only what changed, in parallel, and stops at the first failure
 ```
 
 ## Smoke tests

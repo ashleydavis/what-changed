@@ -1,6 +1,7 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-# Runs only the test targets whose watched paths have changed.
+# Runs only the test targets whose watched paths have changed, all at once, and stops the moment one
+# of them fails.
 #
 # what-changed decides, this runs. The two jobs are deliberately separate: what-changed reports and
 # records, it never spawns anything, so there is exactly one place (this file) that knows how to turn
@@ -8,11 +9,14 @@
 #
 # The flow:
 #   1. Ask what-changed which targets have changes, via `targets`, which prints one name per line.
-#   2. Run those, in the order they appear in what-changed.yaml.
+#   2. Start all of those at the same time, each writing its output to a log file of its own.
 #   3. Record each target's baseline, but only as that target passes.
 #
 # Step 3 is the part that matters. Recording after a failure would mark a broken tree as tested, and
 # the next run would report nothing to do.
+#
+# When a target fails, the targets still running are killed, because one failure is enough to refuse
+# a commit. The failed target's output is printed in full.
 #
 # Options:
 #   --force     Run every target regardless of what changed.
@@ -83,8 +87,6 @@ what_changed() {
 # Runs one named target.
 run_target() {
     local name="$1"
-    echo ""
-    echo -e "${BLUE}=== $name ===${NC}"
     case "$name" in
         compile)
             zig_run build
@@ -101,7 +103,7 @@ run_target() {
         *)
             echo -e "${RED}Target \"$name\" is in what-changed.yaml but this script does not know how to run it.${NC}"
             echo -e "${RED}Add it to the case statement in scripts/test-everything.sh.${NC}"
-            exit 1
+            return 1
             ;;
     esac
 }
@@ -149,18 +151,101 @@ if [ "$PLAN_ONLY" = true ]; then
 fi
 
 #
-# Each target is captured as soon as it passes, and only that target. A bare `baseline capture` here
-# would capture every target in the config, including the ones this run never touched, which would
-# mark them as up to date without them having run.
+# Runs the target named by the first argument and records its baseline when it passes, so a target
+# is only ever marked as tested by a run that passed it.
 #
-# set -e means a failing target ends the script before its own capture, so a target is only ever
-# marked from the run that actually passed it.
+# Names the target in the capture because a bare `baseline capture` records every target in the
+# config, including the ones this run never touched.
 #
+run_and_capture() {
+    run_target "$1" && what_changed baseline capture "$1"
+}
+
+#
+# Kills the process with the given pid and everything it started. Killing only the target's own
+# shell would leave the compiler or test runner under it working after this script has exited.
+#
+kill_tree() {
+    local parent_pid="$1"
+    local child_pid
+    for child_pid in $(pgrep -P "$parent_pid"); do
+        kill_tree "$child_pid"
+    done
+    # A process that finished before the signal reached it is already stopped, which is the aim.
+    kill -TERM "$parent_pid" 2>/dev/null || true
+}
+
+# The pid of each target's background shell, in the same order as TARGETS.
+TARGET_PIDS=()
+
+# How each target stands, in the same order as TARGETS: running, passed or failed.
+TARGET_STATUSES=()
+
+#
+# Kills the targets still running and removes the logs. Runs on every exit, Ctrl+C included, so no
+# target outlives this script.
+#
+stop_targets() {
+    local index
+    for index in "${!TARGET_PIDS[@]}"; do
+        if [ "${TARGET_STATUSES[$index]}" = "running" ]; then
+            kill_tree "${TARGET_PIDS[$index]}"
+        fi
+    done
+    # Bash reports each killed job on stderr here. The summary already lists them as stopped.
+    wait 2>/dev/null
+    rm -rf "$LOG_DIR"
+}
+
+# A directory for each run, so two runs at once keep separate logs.
+mkdir -p "$PROJECT_DIR/tmp"
+LOG_DIR="$(mktemp -d "$PROJECT_DIR/tmp/test-everything.XXXXXX")"
+trap stop_targets EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 for TARGET_NAME in "${TARGETS[@]}"; do
-    run_target "$TARGET_NAME"
-    what_changed baseline capture "$TARGET_NAME"
+    run_and_capture "$TARGET_NAME" > "$LOG_DIR/$TARGET_NAME.log" 2>&1 < /dev/null &
+    TARGET_PIDS+=("$!")
+    TARGET_STATUSES+=("running")
 done
 
+#
+# Checks each target in turn until all have passed or one has failed. `wait -n` would do this
+# directly, but it needs bash 4.3 and macOS ships 3.2.
+#
+FAILED_TARGET=""
+RUNNING_COUNT=${#TARGETS[@]}
+while [ "$RUNNING_COUNT" -gt 0 ] && [ -z "$FAILED_TARGET" ]; do
+    sleep 0.2
+    for INDEX in "${!TARGETS[@]}"; do
+        if [ "${TARGET_STATUSES[$INDEX]}" != "running" ] || kill -0 "${TARGET_PIDS[$INDEX]}" 2>/dev/null; then
+            continue
+        fi
+        RUNNING_COUNT=$((RUNNING_COUNT - 1))
+        if wait "${TARGET_PIDS[$INDEX]}"; then
+            TARGET_STATUSES[$INDEX]="passed"
+            echo -e "${GREEN}PASS${NC}  ${TARGETS[$INDEX]}"
+        else
+            TARGET_STATUSES[$INDEX]="failed"
+            FAILED_TARGET="${TARGETS[$INDEX]}"
+            echo -e "${RED}FAIL${NC}  $FAILED_TARGET"
+            break
+        fi
+    done
+done
+
+if [ -n "$FAILED_TARGET" ]; then
+    for INDEX in "${!TARGETS[@]}"; do
+        if [ "${TARGET_STATUSES[$INDEX]}" = "running" ]; then
+            echo -e "${YELLOW}STOP${NC}  ${TARGETS[$INDEX]} (stopped because $FAILED_TARGET failed)"
+        fi
+    done
+    echo "" >&2
+    echo -e "${RED}=== Output of $FAILED_TARGET ===${NC}" >&2
+    cat "$LOG_DIR/$FAILED_TARGET.log" >&2
+    exit 1
+fi
 
 echo ""
 echo -e "${GREEN}All targets passed: ${TARGETS[*]}${NC}"
